@@ -1,9 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Lock, Plus, Save, Sparkles, Trash2 } from 'lucide-react';
+import { Bell, Lock, Plus, Save, Sparkles, Square, Trash2, Volume2 } from 'lucide-react';
 import { AUTHORIZED_ADMIN_EMAIL, useAuth } from '../../app/providers/AuthProvider';
 import { useStore } from '../../app/providers/StoreProvider';
 import { useToast } from '../../app/providers/ToastProvider';
 import { settingsService } from '../../services/settings/settingsService';
+import {
+  orderAlertService,
+  type OrderAlertState,
+} from '../../services/notifications/orderAlertService';
+import { ORDER_ALERT_AUDIO } from '../../config/TOC';
 import { businessConfig } from '../../config/business';
 import { MODULE_CATALOG } from '../../core/modules/registry';
 import type { FeaturesConfig } from '../../config/features';
@@ -13,7 +18,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Select } from '../../components/ui/Input';
 import { Alert, Tabs } from '../../components/ui/Feedback';
 
-type SettingsTab = 'identidade' | 'operacao' | 'aparencia' | 'seguranca';
+type SettingsTab = 'identidade' | 'operacao' | 'alarme' | 'aparencia' | 'seguranca';
 
 export function AdminSettingsPage() {
   const { user } = useAuth();
@@ -23,10 +28,19 @@ export function AdminSettingsPage() {
   const [form, setForm] = useState<StoreSettings>(settings);
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<SettingsTab>('identidade');
+  const [alertState, setAlertState] = useState<OrderAlertState>(() =>
+    orderAlertService.getState()
+  );
 
   useEffect(() => {
     setForm(settings);
   }, [settings]);
+
+  useEffect(() => {
+    const unsub = orderAlertService.subscribe(setAlertState);
+    void orderAlertService.verifyAudioFile();
+    return () => unsub();
+  }, []);
 
   const handleSave = async () => {
     if (!user) return;
@@ -85,24 +99,37 @@ export function AdminSettingsPage() {
     });
   };
 
+  const handleTestAudio = async () => {
+    const ok = await orderAlertService.testPlay();
+    if (!ok) {
+      const latest = orderAlertService.getState();
+      showToast({
+        tone: 'error',
+        title: 'Não foi possível tocar o áudio',
+        description:
+          latest.statusMessage ??
+          `Verifique se o arquivo ${ORDER_ALERT_AUDIO.file} foi adicionado em public/audio/.`,
+      });
+    }
+  };
+
   return (
     <div className="space-y-6 pb-8">
-      {/* Cabeçalho */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="font-display text-2xl font-bold text-[#292524] dark:text-stone-100">
-            Configurações da Loja
-          </h1>
-          <p className="text-sm text-[#78716C] dark:text-stone-400">
-            Identidade da pizzaria, regras de entrega, horários, aparência e segurança administrativa.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="font-display text-2xl font-bold text-[#292524] dark:text-stone-100">
+          Configurações
+        </h1>
+
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={handleApplyPizzaSuasPreset}>
-            <Sparkles className="w-4 h-4" />
-            Aplicar identidade demo PIZZA SUAS
-          </Button>
-          {activeTab !== 'seguranca' && (
+          {activeTab === 'identidade' && (
+            <Button type="button" variant="outline" size="sm" onClick={handleApplyPizzaSuasPreset}>
+              <Sparkles className="w-4 h-4" />
+              Aplicar padrão PIZZA SUAS
+            </Button>
+          )}
+          {(activeTab === 'identidade' ||
+            activeTab === 'operacao' ||
+            activeTab === 'aparencia') && (
             <Button size="sm" loading={saving} onClick={() => void handleSave()}>
               <Save className="w-4 h-4" />
               Salvar configurações
@@ -111,31 +138,24 @@ export function AdminSettingsPage() {
         </div>
       </div>
 
-      {/* Abas internas */}
       <Tabs
         items={[
-          { id: 'identidade', label: 'Identidade & Contato' },
-          { id: 'operacao', label: 'Entrega, Taxas & Horários' },
-          { id: 'aparencia', label: 'Aparência & Módulos' },
-          { id: 'seguranca', label: 'Segurança do Painel' },
+          { id: 'identidade', label: 'Identidade e contato' },
+          { id: 'operacao', label: 'Entrega e horários' },
+          { id: 'alarme', label: 'Alerta de novos pedidos' },
+          { id: 'aparencia', label: 'Aparência e módulos' },
+          { id: 'seguranca', label: 'Segurança' },
         ]}
         activeId={activeTab}
         onChange={(id) => setActiveTab(id as SettingsTab)}
       />
 
-      {/* Aba 1: Identidade da pizzaria, Dados comerciais, Endereço e contato */}
       {activeTab === 'identidade' && (
-        <div className="space-y-6">
-          <Card className="space-y-5">
-            <div className="border-b border-[#E7E5E4] dark:border-stone-800 pb-3">
-              <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100">
-                1. Identidade da pizzaria
-              </h2>
-              <p className="text-xs text-[#78716C] dark:text-stone-400 mt-0.5">
-                Nome público, slogan exibido no cardápio e logotipo oficial da marca.
-              </p>
-            </div>
-
+        <Card padding="none" className="divide-y divide-[#E7E5E4] dark:divide-stone-800">
+          <div className="p-5 sm:p-6 space-y-4">
+            <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
+              Identidade da pizzaria
+            </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
                 label="Nome da pizzaria"
@@ -167,49 +187,33 @@ export function AdminSettingsPage() {
                 )}
               </div>
             </div>
-
-            <label className="flex items-start gap-2.5 text-sm text-[#292524] dark:text-stone-200 cursor-pointer pt-1">
+            <label className="flex items-center gap-2.5 text-sm text-[#292524] dark:text-stone-200 cursor-pointer pt-1">
               <input
                 type="checkbox"
                 checked={Boolean(form.isDemoData)}
                 onChange={(e) => setForm({ ...form, isDemoData: e.target.checked })}
-                className="w-4 h-4 accent-[#F97316] mt-0.5"
+                className="w-4 h-4 accent-[#F97316]"
               />
-              <span>
-                <span className="font-medium block">Exibir aviso de loja demonstrativa</span>
-                <span className="text-xs text-[#78716C] dark:text-stone-400">
-                  Enquanto ativo, o checkout protege contra pagamentos reais com dados fictícios.
-                </span>
-              </span>
+              <span>Modo demonstração ativo (protege contra pedidos com dados fictícios)</span>
             </label>
-          </Card>
+          </div>
 
-          <Card className="space-y-5">
-            <div className="border-b border-[#E7E5E4] dark:border-stone-800 pb-3">
-              <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100">
-                2. Dados comerciais (Pix)
-              </h2>
-              <p className="text-xs text-[#78716C] dark:text-stone-400 mt-0.5">
-                Chave utilizada para exibir orientações de pagamento via Pix no checkout.
-              </p>
-            </div>
+          <div className="p-5 sm:p-6 space-y-4">
+            <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
+              Dados comerciais (Pix)
+            </h2>
             <Input
               label="Chave Pix para recebimentos"
               value={form.pixKey ?? ''}
               onChange={(e) => setForm({ ...form, pixKey: e.target.value })}
-              placeholder="Informe sua chave Pix real (CNPJ, telefone, e-mail ou aleatória)"
+              placeholder="Informe sua chave Pix real"
             />
-          </Card>
+          </div>
 
-          <Card className="space-y-5">
-            <div className="border-b border-[#E7E5E4] dark:border-stone-800 pb-3">
-              <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100">
-                3. Endereço e contato
-              </h2>
-              <p className="text-xs text-[#78716C] dark:text-stone-400 mt-0.5">
-                Canais de atendimento visíveis no rodapé, acompanhamento de pedido e balcão de retirada.
-              </p>
-            </div>
+          <div className="p-5 sm:p-6 space-y-4">
+            <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
+              Endereço e contato
+            </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
                 label="Telefone"
@@ -229,27 +233,20 @@ export function AdminSettingsPage() {
                 />
               </div>
             </div>
-          </Card>
-        </div>
+          </div>
+        </Card>
       )}
 
-      {/* Aba 2: Entrega e retirada, Valores e taxas, Horários de funcionamento */}
       {activeTab === 'operacao' && (
-        <div className="space-y-6">
-          <Card className="space-y-5">
-            <div className="border-b border-[#E7E5E4] dark:border-stone-800 pb-3">
-              <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100">
-                4. Entrega e retirada
-              </h2>
-              <p className="text-xs text-[#78716C] dark:text-stone-400 mt-0.5">
-                Defina modalidades aceitas e bairros atendidos com taxa específica.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label className="flex items-center justify-between p-3.5 rounded-lg border border-[#E7E5E4] dark:border-stone-800 bg-[#F7F8FA] dark:bg-stone-950/60 cursor-pointer">
+        <Card padding="none" className="divide-y divide-[#E7E5E4] dark:divide-stone-800">
+          <div className="p-5 sm:p-6 space-y-4">
+            <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
+              Entrega e retirada
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="flex items-center justify-between p-3 rounded-lg border border-[#E7E5E4] dark:border-stone-800 cursor-pointer">
                 <span className="text-sm font-medium text-[#292524] dark:text-stone-200">
-                  Aceitar entrega (Delivery)
+                  Aceitar entrega
                 </span>
                 <input
                   type="checkbox"
@@ -259,7 +256,7 @@ export function AdminSettingsPage() {
                 />
               </label>
 
-              <label className="flex items-center justify-between p-3.5 rounded-lg border border-[#E7E5E4] dark:border-stone-800 bg-[#F7F8FA] dark:bg-stone-950/60 cursor-pointer">
+              <label className="flex items-center justify-between p-3 rounded-lg border border-[#E7E5E4] dark:border-stone-800 cursor-pointer">
                 <span className="text-sm font-medium text-[#292524] dark:text-stone-200">
                   Aceitar retirada no balcão
                 </span>
@@ -274,8 +271,8 @@ export function AdminSettingsPage() {
 
             <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
-                  Zonas / Bairros de entrega ({form.deliveryZones.length})
+                <h3 className="text-xs font-semibold text-[#78716C]">
+                  Bairros de entrega ({form.deliveryZones.length})
                 </h3>
                 <Button type="button" size="sm" variant="outline" onClick={handleAddDeliveryZone}>
                   <Plus className="w-3.5 h-3.5" />
@@ -344,17 +341,12 @@ export function AdminSettingsPage() {
                 </div>
               )}
             </div>
-          </Card>
+          </div>
 
-          <Card className="space-y-5">
-            <div className="border-b border-[#E7E5E4] dark:border-stone-800 pb-3">
-              <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100">
-                5. Valores, prazos e abertura
-              </h2>
-              <p className="text-xs text-[#78716C] dark:text-stone-400 mt-0.5">
-                Pedido mínimo, taxa padrão e controle manual ou automático de abertura.
-              </p>
-            </div>
+          <div className="p-5 sm:p-6 space-y-4">
+            <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
+              Valores, prazos e status
+            </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
                 label="Pedido mínimo (R$)"
@@ -390,29 +382,23 @@ export function AdminSettingsPage() {
                 ]}
               />
             </div>
-          </Card>
+          </div>
 
-          <Card className="space-y-4">
-            <div className="border-b border-[#E7E5E4] dark:border-stone-800 pb-3">
-              <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100">
-                6. Horários de funcionamento
-              </h2>
-              <p className="text-xs text-[#78716C] dark:text-stone-400 mt-0.5">
-                Linhas organizadas por dia da semana para leitura e ajuste rápidos.
-              </p>
-            </div>
-
+          <div className="p-5 sm:p-6 space-y-3">
+            <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
+              Horários de funcionamento
+            </h2>
             <div className="divide-y divide-[#E7E5E4] dark:divide-stone-800">
               {form.openingHours.map((oh, idx) => (
                 <div
                   key={oh.dayOfWeek}
-                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                 >
-                  <div className="flex items-center justify-between sm:justify-start gap-4 min-w-[190px]">
-                    <span className="text-sm font-semibold text-[#292524] dark:text-stone-100">
+                  <div className="flex items-center justify-between sm:justify-start gap-4 min-w-[180px]">
+                    <span className="text-sm font-medium text-[#292524] dark:text-stone-100">
                       {oh.label}
                     </span>
-                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#78716C] cursor-pointer">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-[#78716C] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={!oh.closed}
@@ -428,7 +414,7 @@ export function AdminSettingsPage() {
                   </div>
 
                   {!oh.closed ? (
-                    <div className="flex items-center gap-2 sm:max-w-xs">
+                    <div className="flex items-center gap-2">
                       <input
                         type="time"
                         value={oh.openTime}
@@ -454,27 +440,116 @@ export function AdminSettingsPage() {
                       />
                     </div>
                   ) : (
-                    <span className="text-xs text-[#78716C] italic">Sem expediente neste dia</span>
+                    <span className="text-xs text-[#78716C]">Fechado</span>
                   )}
                 </div>
               ))}
             </div>
-          </Card>
-        </div>
+          </div>
+        </Card>
       )}
 
-      {/* Aba 3: Aparência & Módulos opcionais */}
-      {activeTab === 'aparencia' && (
-        <div className="space-y-6">
-          <Card className="space-y-5">
-            <div className="border-b border-[#E7E5E4] dark:border-stone-800 pb-3">
-              <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100">
-                7. Aparência da loja
-              </h2>
-              <p className="text-xs text-[#78716C] dark:text-stone-400 mt-0.5">
-                Cores da identidade pública aplicadas em botões, destaques e logotipo.
-              </p>
+      {/* Seção dedicada: Alerta de novos pedidos */}
+      {activeTab === 'alarme' && (
+        <Card className="space-y-5 max-w-2xl">
+          <div className="flex items-center gap-2 pb-3 border-b border-[#E7E5E4] dark:border-stone-800">
+            <Bell className="w-4 h-4 text-[#F97316]" />
+            <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100">
+              Alerta de novos pedidos
+            </h2>
+          </div>
+
+          <label className="flex items-center justify-between gap-4 p-3.5 rounded-lg border border-[#E7E5E4] dark:border-stone-800 cursor-pointer">
+            <div>
+              <span className="text-sm font-medium text-[#292524] dark:text-stone-100 block">
+                Ativar som para novos pedidos
+              </span>
+              <span className="text-xs text-[#78716C] dark:text-stone-400">
+                Toca uma vez quando um pedido novo entra com status Recebido. Preferência salva neste dispositivo.
+              </span>
             </div>
+            <input
+              type="checkbox"
+              checked={alertState.enabled}
+              onChange={(e) => orderAlertService.setEnabled(e.target.checked)}
+              className="w-4 h-4 accent-[#F97316] shrink-0"
+            />
+          </label>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <label
+                htmlFor="order-alert-volume"
+                className="font-semibold text-[#292524] dark:text-stone-200"
+              >
+                Volume do alarme
+              </label>
+              <span className="font-mono-tabular font-semibold text-[#78716C]">
+                {Math.round(alertState.volume * 100)}%
+              </span>
+            </div>
+            <input
+              id="order-alert-volume"
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={alertState.volume}
+              onChange={(e) => orderAlertService.setVolume(Number(e.target.value))}
+              className="w-full accent-[#F97316] cursor-pointer"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void handleTestAudio()}
+            >
+              <Volume2 className="w-4 h-4" />
+              Testar áudio
+            </Button>
+
+            {alertState.isPlaying && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => orderAlertService.stop()}
+                className="text-[#DC2626]"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+                Parar áudio
+              </Button>
+            )}
+          </div>
+
+          {alertState.statusMessage && (
+            <Alert tone="warning" description={alertState.statusMessage} />
+          )}
+
+          <div className="pt-3 border-t border-[#E7E5E4] dark:border-stone-800 text-xs text-[#78716C] dark:text-stone-400 space-y-1">
+            <p>
+              Arquivo configurado em{' '}
+              <code className="font-mono-tabular text-[#292524] dark:text-stone-200">
+                src/config/TOC.ts
+              </code>
+              :
+            </p>
+            <p className="font-mono-tabular text-[#292524] dark:text-stone-200">
+              {ORDER_ALERT_AUDIO.file}
+            </p>
+          </div>
+        </Card>
+      )}
+
+      {activeTab === 'aparencia' && (
+        <Card padding="none" className="divide-y divide-[#E7E5E4] dark:divide-stone-800">
+          <div className="p-5 sm:p-6 space-y-4">
+            <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
+              Aparência da loja
+            </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="flex items-end gap-3">
                 <div className="flex-1">
@@ -493,7 +568,7 @@ export function AdminSettingsPage() {
               <div className="flex items-end gap-3">
                 <div className="flex-1">
                   <Input
-                    label="Cor secundária / Tomate (Hex)"
+                    label="Cor secundária (Hex)"
                     value={form.secondaryColor}
                     onChange={(e) => setForm({ ...form, secondaryColor: e.target.value })}
                   />
@@ -505,25 +580,19 @@ export function AdminSettingsPage() {
                 />
               </div>
             </div>
-          </Card>
+          </div>
 
-          <Card className="space-y-4">
-            <div className="border-b border-[#E7E5E4] dark:border-stone-800 pb-3">
-              <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100">
-                9. Módulos opcionais & Diagnóstico
-              </h2>
-              <p className="text-xs text-[#78716C] dark:text-stone-400 mt-0.5">
-                Alterne módulos em pré-visualização para testar isolamento de navegação, rotas e UI sem afetar o Core.
-              </p>
-            </div>
-
+          <div className="p-5 sm:p-6 space-y-3">
+            <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
+              Módulos opcionais
+            </h2>
             <div className="divide-y divide-[#E7E5E4] dark:divide-stone-800">
               {Object.values(MODULE_CATALOG).map((mod) => {
                 const diag = moduleDiagnostics[mod.id];
                 const flagKey = mod.featureFlag as keyof FeaturesConfig | undefined;
                 return (
-                  <div key={mod.id} className="py-3.5 flex items-center justify-between gap-4">
-                    <div className="min-w-0 space-y-1">
+                  <div key={mod.id} className="py-3 flex items-center justify-between gap-4">
+                    <div className="min-w-0 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium text-[#292524] dark:text-stone-100">
                           {mod.name}
@@ -551,24 +620,23 @@ export function AdminSettingsPage() {
                 );
               })}
             </div>
-          </Card>
-        </div>
+          </div>
+        </Card>
       )}
 
-      {/* Aba 4: Segurança de Acesso ao Painel */}
       {activeTab === 'seguranca' && (
-        <Card className="space-y-4">
-          <div className="flex items-center gap-2.5 border-b border-[#E7E5E4] dark:border-stone-800 pb-3">
+        <Card className="space-y-4 max-w-2xl">
+          <div className="flex items-center gap-2.5 pb-3 border-b border-[#E7E5E4] dark:border-stone-800">
             <Lock className="w-4 h-4 text-[#F97316]" />
             <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100">
-              8. Segurança de acesso ao painel
+              Segurança de acesso ao painel
             </h2>
           </div>
 
           <Alert
             tone="info"
             title="Acesso restrito ao administrador principal"
-            description={`O acesso administrativo é protegido por autenticação com e-mail e senha no Firebase Authentication e restrito exclusivamente ao administrador ${AUTHORIZED_ADMIN_EMAIL}. Login Google e acessos secundários estão desabilitados.`}
+            description={`O acesso administrativo é protegido por autenticação com e-mail e senha no Firebase Authentication e restrito exclusivamente ao administrador ${AUTHORIZED_ADMIN_EMAIL}.`}
           />
 
           <div className="rounded-lg border border-[#E7E5E4] dark:border-stone-800 bg-[#F7F8FA] dark:bg-stone-950/60 p-4 space-y-2 text-xs text-[#78716C] dark:text-stone-400">
@@ -586,16 +654,6 @@ export function AdminSettingsPage() {
             </div>
           </div>
         </Card>
-      )}
-
-      {/* Barra inferior de salvamento consistente */}
-      {activeTab !== 'seguranca' && (
-        <div className="flex justify-end pt-2">
-          <Button loading={saving} onClick={() => void handleSave()}>
-            <Save className="w-4 h-4" />
-            Salvar configurações
-          </Button>
-        </div>
       )}
     </div>
   );

@@ -163,10 +163,13 @@ export function AdminDeliverersPage() {
             </table>
           </Card>
 
-          {/* Cards Mobile */}
-          <div className="md:hidden space-y-3">
+          {/* Lista Mobile agrupada */}
+          <Card
+            padding="none"
+            className="md:hidden divide-y divide-[#E7E5E4] dark:divide-stone-800 overflow-hidden"
+          >
             {deliverers.map((d) => (
-              <Card key={d.id} padding="sm" className="space-y-3">
+              <div key={d.id} className="p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <p className="font-semibold text-sm text-[#292524] dark:text-stone-100">
@@ -180,7 +183,7 @@ export function AdminDeliverersPage() {
                     {d.active ? 'Ativo' : 'Inativo'}
                   </Badge>
                 </div>
-                <div className="flex flex-wrap gap-2 pt-2 border-t border-[#E7E5E4] dark:border-stone-800">
+                <div className="flex flex-wrap gap-2">
                   <Button
                     size="sm"
                     variant="outline"
@@ -207,9 +210,9 @@ export function AdminDeliverersPage() {
                     Excluir
                   </Button>
                 </div>
-              </Card>
+              </div>
             ))}
-          </div>
+          </Card>
         </>
       )}
 

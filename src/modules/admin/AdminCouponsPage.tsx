@@ -180,10 +180,13 @@ export function AdminCouponsPage() {
             </table>
           </Card>
 
-          {/* Cards Mobile */}
-          <div className="md:hidden space-y-3">
+          {/* Lista Mobile agrupada */}
+          <Card
+            padding="none"
+            className="md:hidden divide-y divide-[#E7E5E4] dark:divide-stone-800 overflow-hidden"
+          >
             {coupons.map((c) => (
-              <Card key={c.id} padding="sm" className="space-y-3">
+              <div key={c.id} className="p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono-tabular font-bold text-sm text-[#292524] dark:text-stone-100">
                     {c.code}
@@ -196,7 +199,7 @@ export function AdminCouponsPage() {
                   {c.discountType === 'percentage' ? `${c.value}%` : formatCurrency(c.value)} ·
                   Mínimo {formatCurrency(c.minOrderValue)} · Usos {c.usedCount}/{c.maxUses}
                 </p>
-                <div className="flex flex-wrap gap-2 pt-2 border-t border-[#E7E5E4] dark:border-stone-800">
+                <div className="flex flex-wrap gap-2">
                   <Button
                     size="sm"
                     variant="outline"
@@ -223,9 +226,9 @@ export function AdminCouponsPage() {
                     Excluir
                   </Button>
                 </div>
-              </Card>
+              </div>
             ))}
-          </div>
+          </Card>
         </>
       )}
 

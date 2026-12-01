@@ -368,16 +368,19 @@ export function AdminProductsPage() {
             </table>
           </Card>
 
-          {/* Cards Mobile */}
-          <div className="md:hidden space-y-3">
+          {/* Lista Mobile agrupada */}
+          <Card
+            padding="none"
+            className="md:hidden divide-y divide-[#E7E5E4] dark:divide-stone-800 overflow-hidden"
+          >
             {filteredProducts.map((prod) => (
-              <Card key={prod.id} padding="sm" className="space-y-3">
+              <div key={prod.id} className="p-4 space-y-3">
                 <div className="flex items-start gap-3">
                   <img
                     src={prod.imageUrl}
                     alt={prod.name}
                     referrerPolicy="no-referrer"
-                    className="w-16 h-16 rounded-lg bg-[#F3F4F6] dark:bg-stone-800 object-cover shrink-0 border border-[#E7E5E4] dark:border-stone-700"
+                    className="w-14 h-14 rounded-lg bg-[#F3F4F6] dark:bg-stone-800 object-cover shrink-0 border border-[#E7E5E4] dark:border-stone-700"
                   />
                   <div className="flex-1 min-w-0 space-y-1">
                     <div className="flex items-start justify-between gap-2">
@@ -394,10 +397,9 @@ export function AdminProductsPage() {
                         {formatPriceRange(prod)}
                       </span>
                     </p>
-                    <p className="text-xs text-[#78716C] line-clamp-1">{prod.description}</p>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-2 pt-1 border-t border-[#E7E5E4] dark:border-stone-800">
+                <div className="flex flex-wrap gap-2">
                   <Button
                     size="sm"
                     variant="outline"
@@ -430,9 +432,9 @@ export function AdminProductsPage() {
                     <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
                   </Button>
                 </div>
-              </Card>
+              </div>
             ))}
-          </div>
+          </Card>
         </>
       )}
 

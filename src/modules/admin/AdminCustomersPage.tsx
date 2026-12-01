@@ -148,14 +148,16 @@ export function AdminCustomersPage() {
             </table>
           </Card>
 
-          {/* Cards Mobile */}
-          <div className="md:hidden space-y-3">
+          {/* Lista Mobile agrupada */}
+          <Card
+            padding="none"
+            className="md:hidden divide-y divide-[#E7E5E4] dark:divide-stone-800 overflow-hidden"
+          >
             {filteredCustomers.map((c) => (
-              <Card
+              <div
                 key={c.key}
-                padding="sm"
                 onClick={() => setSelectedCustomer(c)}
-                className="space-y-2 cursor-pointer hover:border-[#F97316]/60 transition-colors"
+                className="p-4 space-y-1.5 cursor-pointer hover:bg-[#F7F8FA] dark:hover:bg-stone-800/40 transition-colors"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -168,15 +170,15 @@ export function AdminCustomersPage() {
                     {formatCurrency(c.totalSpent)}
                   </strong>
                 </div>
-                <div className="flex items-center justify-between text-xs text-[#78716C] pt-1 border-t border-[#E7E5E4] dark:border-stone-800">
+                <div className="flex items-center justify-between text-xs text-[#78716C]">
                   <span>{c.neighborhood ?? 'Retirada no balcão'}</span>
                   <span className="font-mono-tabular">
                     {c.ordersCount} {c.ordersCount === 1 ? 'pedido' : 'pedidos'}
                   </span>
                 </div>
-              </Card>
+              </div>
             ))}
-          </div>
+          </Card>
         </>
       )}
 

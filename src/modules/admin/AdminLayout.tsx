@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import {
   LayoutDashboard,
   ClipboardList,
@@ -17,7 +16,6 @@ import {
   EyeOff,
   LogOut,
   Menu,
-  ChevronRight,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { adminNavigation } from '../../config/navigation';
@@ -25,7 +23,7 @@ import { AUTHORIZED_ADMIN_EMAIL, useAuth } from '../../app/providers/AuthProvide
 import { useStore } from '../../app/providers/StoreProvider';
 import { useToast } from '../../app/providers/ToastProvider';
 import { ordersService } from '../../services/orders/ordersService';
-import { pageVariants } from '../../customization/animations/presets';
+import { orderAlertService } from '../../services/notifications/orderAlertService';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Drawer } from '../../components/ui/Modal';
@@ -44,7 +42,7 @@ const ICON_MAP: Record<string, React.ReactNode> = {
 
 const NAV_GROUPS: Array<{ title: string; ids: string[] }> = [
   { title: 'Operação', ids: ['adm-dashboard', 'adm-orders', 'adm-deliverers'] },
-  { title: 'Catálogo & Clientes', ids: ['adm-products', 'adm-customers', 'adm-coupons'] },
+  { title: 'Catálogo e clientes', ids: ['adm-products', 'adm-customers', 'adm-coupons'] },
   { title: 'Gestão', ids: ['adm-reports', 'adm-settings'] },
 ];
 
@@ -86,6 +84,8 @@ export function AdminLayout() {
 
   useEffect(() => {
     if (!authReady || !user || !isAdmin) return;
+    const detachUnlock = orderAlertService.attachUnlockListeners();
+
     const runRetention = () => {
       void ordersService.syncAndPurgeFinishedOrders(user.uid).catch((err) => {
         console.error('Erro na rotina automática de retenção de 7 dias:', err);
@@ -93,7 +93,10 @@ export function AdminLayout() {
     };
     runRetention();
     const timer = window.setInterval(runRetention, 30 * 60 * 1000);
-    return () => window.clearInterval(timer);
+    return () => {
+      detachUnlock();
+      window.clearInterval(timer);
+    };
   }, [authReady, user, isAdmin]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -128,7 +131,7 @@ export function AdminLayout() {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#F7F8FA] dark:bg-stone-950 flex items-center justify-center">
-        <LoadingState message="Verificando credenciais administrativas..." />
+        <LoadingState message="Verificando credenciais..." />
       </div>
     );
   }
@@ -138,12 +141,12 @@ export function AdminLayout() {
       <div className="min-h-screen flex items-center justify-center bg-[#F7F8FA] dark:bg-stone-950 p-4 sm:p-6">
         <div className="max-w-md w-full rounded-xl border border-[#E7E5E4] dark:border-stone-800 bg-white dark:bg-stone-900 p-6 sm:p-7 space-y-5">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-orange-50 dark:bg-orange-950/50 text-[#F97316] flex items-center justify-center shrink-0">
-              {user ? <ShieldAlert className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
+            <div className="w-9 h-9 rounded-lg bg-orange-50 dark:bg-orange-950/50 text-[#F97316] flex items-center justify-center shrink-0">
+              {user ? <ShieldAlert className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
             </div>
             <div>
-              <h1 className="text-lg font-bold text-[#292524] dark:text-stone-100">
-                Acesso Restrito ao Painel
+              <h1 className="text-base font-bold text-[#292524] dark:text-stone-100">
+                Acesso ao Painel
               </h1>
               <p className="text-xs text-[#78716C] dark:text-stone-400">
                 Exclusivo para o administrador autorizado
@@ -219,7 +222,7 @@ export function AdminLayout() {
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <Button type="submit" loading={signingIn} className="flex-1">
-                  Entrar no painel
+                  Entrar
                 </Button>
                 <Link to="/">
                   <Button type="button" variant="outline">
@@ -228,7 +231,7 @@ export function AdminLayout() {
                 </Link>
               </div>
 
-              <div className="pt-3 border-t border-[#E7E5E4] dark:border-stone-800 flex items-center justify-between gap-2 text-xs">
+              <div className="pt-3 border-t border-[#E7E5E4] dark:border-stone-800 text-xs">
                 <button
                   type="button"
                   disabled={sendingReset}
@@ -257,7 +260,6 @@ export function AdminLayout() {
 
   const renderSidebarContent = (onNavigate?: () => void) => (
     <div className="flex flex-col h-full">
-      {/* Navegação principal agrupada */}
       <nav aria-label="Navegação administrativa" className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
         {NAV_GROUPS.map((group) => {
           const items = group.ids
@@ -267,7 +269,7 @@ export function AdminLayout() {
 
           return (
             <div key={group.title} className="space-y-1">
-              <p className="px-3 text-[11px] font-semibold text-[#78716C] dark:text-stone-500">
+              <p className="px-3 text-[11px] font-medium text-[#78716C] dark:text-stone-500">
                 {group.title}
               </p>
               <div className="space-y-0.5">
@@ -280,7 +282,7 @@ export function AdminLayout() {
                       to={item.to}
                       onClick={onNavigate}
                       className={clsx(
-                        'flex items-center gap-3 px-3 min-h-10 py-2 rounded-lg text-sm transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]',
+                        'flex items-center gap-2.5 px-3 min-h-9 py-1.5 rounded-lg text-sm transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]',
                         active
                           ? 'bg-orange-50 dark:bg-orange-950/50 text-[#EA580C] dark:text-orange-300 font-semibold'
                           : 'text-[#292524]/80 dark:text-stone-300 font-medium hover:bg-[#F3F4F6] dark:hover:bg-stone-800 hover:text-[#292524]'
@@ -299,14 +301,11 @@ export function AdminLayout() {
         })}
       </nav>
 
-      {/* Rodapé da conta + acesso à loja + sair (único lugar, sem duplicação no cabeçalho) */}
-      <div className="p-3 border-t border-[#E7E5E4] dark:border-stone-800 space-y-2 bg-[#F7F8FA]/60 dark:bg-stone-950/40">
-        <div className="px-2 py-1.5">
-          <p className="text-[11px] font-medium text-[#78716C] dark:text-stone-500">
-            Administrador
-          </p>
+      {/* Rodapé único da conta (sem repetição no cabeçalho superior) */}
+      <div className="p-3 border-t border-[#E7E5E4] dark:border-stone-800 space-y-1.5">
+        <div className="px-2 py-1">
           <p
-            className="text-xs font-medium text-[#292524] dark:text-stone-200 truncate"
+            className="text-xs font-medium text-[#78716C] dark:text-stone-400 truncate"
             title={user.email ?? undefined}
           >
             {user.email}
@@ -316,18 +315,18 @@ export function AdminLayout() {
         <Link
           to="/"
           onClick={onNavigate}
-          className="flex items-center justify-between px-3 min-h-9 py-1.5 rounded-lg text-xs font-medium text-[#292524] dark:text-stone-300 hover:bg-[#F3F4F6] dark:hover:bg-stone-800 transition-colors"
+          className="flex items-center justify-between px-2.5 min-h-9 py-1.5 rounded-lg text-xs font-medium text-[#292524] dark:text-stone-300 hover:bg-[#F3F4F6] dark:hover:bg-stone-800 transition-colors"
         >
-          <span>Site público</span>
+          <span>Ver loja</span>
           <ExternalLink className="w-3.5 h-3.5 text-[#78716C]" />
         </Link>
 
         <button
           type="button"
           onClick={() => void signOut()}
-          className="w-full flex items-center justify-between px-3 min-h-9 py-1.5 rounded-lg text-xs font-medium text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+          className="w-full flex items-center justify-between px-2.5 min-h-9 py-1.5 rounded-lg text-xs font-medium text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
         >
-          <span>Encerrar sessão</span>
+          <span>Sair</span>
           <LogOut className="w-3.5 h-3.5" />
         </button>
       </div>
@@ -337,15 +336,15 @@ export function AdminLayout() {
   return (
     <div className="min-h-screen flex bg-[#F7F8FA] dark:bg-stone-950 text-[#292524] dark:text-stone-100">
       {/* Sidebar Desktop Fixa */}
-      <aside className="hidden lg:flex w-[248px] shrink-0 flex-col border-r border-[#E7E5E4] dark:border-stone-800 bg-white dark:bg-stone-900 sticky top-0 h-screen no-print">
-        <div className="h-16 px-4 flex items-center gap-2.5 border-b border-[#E7E5E4] dark:border-stone-800 shrink-0">
+      <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-[#E7E5E4] dark:border-stone-800 bg-white dark:bg-stone-900 sticky top-0 h-screen no-print">
+        <div className="h-14 px-4 flex items-center gap-2.5 border-b border-[#E7E5E4] dark:border-stone-800 shrink-0">
           <img
             src={settings.logoUrl || '/images/pizzaSuasIcon.svg'}
             alt={settings.storeName}
             referrerPolicy="no-referrer"
-            className="w-7 h-7 rounded-md object-contain shrink-0"
+            className="w-6 h-6 rounded object-contain shrink-0"
           />
-          <span className="font-display text-base font-bold tracking-tight text-[#292524] dark:text-stone-100 truncate">
+          <span className="font-display text-sm font-bold tracking-tight text-[#292524] dark:text-stone-100 truncate">
             {settings.storeName}
           </span>
         </div>
@@ -364,47 +363,23 @@ export function AdminLayout() {
 
       {/* Coluna Principal */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 border-b border-[#E7E5E4] dark:border-stone-800 bg-white dark:bg-stone-900 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 sticky top-0 z-20 no-print">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 rounded-lg text-[#292524] dark:text-stone-200 hover:bg-[#F3F4F6] dark:hover:bg-stone-800 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]"
-              aria-label="Abrir menu administrativo"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
+        <header className="h-14 border-b border-[#E7E5E4] dark:border-stone-800 bg-white dark:bg-stone-900 px-4 sm:px-6 lg:px-8 flex items-center gap-3 sticky top-0 z-20 no-print">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="lg:hidden p-2 -ml-2 rounded-lg text-[#292524] dark:text-stone-200 hover:bg-[#F3F4F6] dark:hover:bg-stone-800 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]"
+            aria-label="Abrir menu administrativo"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
 
-            <nav aria-label="Caminho atual" className="flex items-center gap-1.5 text-sm min-w-0">
-              <span className="text-[#78716C] dark:text-stone-400 hidden sm:inline whitespace-nowrap">
-                Painel
-              </span>
-              <ChevronRight className="w-3.5 h-3.5 text-[#78716C] hidden sm:inline shrink-0" />
-              <span className="font-semibold text-[#292524] dark:text-stone-100 truncate">
-                {currentSection?.label ?? 'Administração'}
-              </span>
-            </nav>
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0 min-w-0">
-            <div className="hidden sm:flex items-center gap-2 text-xs text-[#78716C] dark:text-stone-400">
-              <span className="w-7 h-7 rounded-full bg-[#F3F4F6] dark:bg-stone-800 border border-[#E7E5E4] dark:border-stone-700 flex items-center justify-center font-semibold text-[#292524] dark:text-stone-200 uppercase">
-                {(user.email ?? 'A').charAt(0)}
-              </span>
-              <span className="max-w-[200px] truncate">{user.email}</span>
-            </div>
-          </div>
+          <span className="text-sm font-semibold text-[#292524] dark:text-stone-100 truncate">
+            {currentSection?.label ?? 'Painel'}
+          </span>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
-          <motion.div
-            key={pathname}
-            variants={pageVariants}
-            initial="initial"
-            animate="animate"
-          >
-            <Outlet />
-          </motion.div>
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">
+          <Outlet />
         </main>
       </div>
     </div>
