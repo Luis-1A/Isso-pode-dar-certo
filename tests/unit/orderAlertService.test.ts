@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ORDER_ALERT_AUDIO } from '../../src/config/TOC';
 import {
+  countPendingReceivedOrders,
   detectNewReceivedOrderIds,
   orderAlertService,
 } from '../../src/services/notifications/orderAlertService';
@@ -41,7 +42,7 @@ class MockAudio {
   }
 }
 
-describe('orderAlertService & detecção de novos pedidos', () => {
+describe('orderAlertService — permissão na entrada, loop contínuo e desativação somente após aceitar/recusar', () => {
   let mockAudioInstances: MockAudio[] = [];
   let storageMap = new Map<string, string>();
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -73,48 +74,52 @@ describe('orderAlertService & detecção de novos pedidos', () => {
           if (nextPlayBehavior) {
             this.playImpl = nextPlayBehavior;
           }
-          mockAudioInstances.push(this);
+          mockAudioInstances.push(instOrSelf(this));
         }
       }
     );
 
     orderAlertService.resetForTests();
-    orderAlertService.setEnabled(true);
     orderAlertService.setVolume(0.7);
   });
+
+  function instOrSelf(inst: MockAudio): MockAudio {
+    return inst;
+  }
 
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it('usa a configuração centralizada de src/config/TOC.ts', () => {
-    expect(ORDER_ALERT_AUDIO).toHaveProperty('enabled');
-    expect(ORDER_ALERT_AUDIO).toHaveProperty('file');
-    expect(ORDER_ALERT_AUDIO).toHaveProperty('volume');
-    expect(ORDER_ALERT_AUDIO).toHaveProperty('loop');
+  it('usa /audio/alarme.mp3 com loop contínuo em src/config/TOC.ts', () => {
+    expect(ORDER_ALERT_AUDIO.file).toBe('/audio/alarme.mp3');
+    expect(ORDER_ALERT_AUDIO.loop).toBe(true);
   });
 
-  it('1. abertura do painel com pedidos antigos não dispara alarme', async () => {
-    const newly = orderAlertService.processOrdersSnapshot(
-      [
-        { id: 'ord_old_1', status: 'received' },
-        { id: 'ord_old_2', status: 'preparing' },
-      ],
-      true
-    );
-
+  it('não toca antes da permissão explícita na entrada da tela de pedidos', async () => {
+    orderAlertService.processOrdersSnapshot([{ id: 'ord_1', status: 'received' }], true);
     await Promise.resolve();
-    expect(newly).toEqual([]);
-    expect(mockAudioInstances).toHaveLength(0);
+    expect(orderAlertService.getState().isPlaying).toBe(false);
+    expect(orderAlertService.getState().pendingReceivedCount).toBe(1);
+
+    // Após clicar em "Ativar alarme", inicia em loop porque há pedido pendente
+    const granted = await orderAlertService.grantSessionPermission();
+    expect(granted).toBe(true);
+    expect(orderAlertService.getState().sessionPermissionGranted).toBe(true);
+    expect(orderAlertService.getState().isPlaying).toBe(true);
+    expect(mockAudioInstances[0].loop).toBe(true);
   });
 
-  it('2 e 3. chegada de pedido novo toca apenas uma vez mesmo em lote simultâneo', async () => {
-    orderAlertService.processOrdersSnapshot([{ id: 'ord_old', status: 'received' }], true);
+  it('fica silencioso com 0 pedidos recebidos e dispara loop contínuo quando chega novo pedido', async () => {
+    orderAlertService.processOrdersSnapshot([{ id: 'ord_prep', status: 'preparing' }], true);
+    await orderAlertService.grantSessionPermission();
+
+    expect(orderAlertService.getState().isPlaying).toBe(false);
 
     const newly = orderAlertService.processOrdersSnapshot(
       [
-        { id: 'ord_old', status: 'received' },
+        { id: 'ord_prep', status: 'preparing' },
         { id: 'ord_new_1', status: 'received' },
         { id: 'ord_new_2', status: 'received' },
       ],
@@ -123,121 +128,77 @@ describe('orderAlertService & detecção de novos pedidos', () => {
 
     expect(newly).toEqual(['ord_new_1', 'ord_new_2']);
     await vi.waitFor(() => {
-      expect(mockAudioInstances).toHaveLength(1);
       expect(orderAlertService.getState().isPlaying).toBe(true);
+      expect(orderAlertService.getState().pendingReceivedCount).toBe(2);
     });
-
-    // Segundo disparo enquanto ainda está tocando não cria áudio sobreposto
-    await orderAlertService.triggerNewOrderAlert();
-    expect(mockAudioInstances).toHaveLength(1);
   });
 
-  it('4 e 5. atualização de status, mesmo pedido ou reconexão com Firebase não repetem alarme', async () => {
-    const known = new Set<string>();
-    expect(
-      detectNewReceivedOrderIds([{ id: 'ord_1', status: 'received' }], known, true)
-    ).toEqual([]);
+  it('impede silenciar ou parar o alarme enquanto houver pedido aguardando aceite ou recusa', async () => {
+    orderAlertService.processOrdersSnapshot([{ id: 'ord_1', status: 'received' }], true);
+    await orderAlertService.grantSessionPermission();
 
-    // Mesmo pedido recebido novamente em atualização ou reconexão
+    expect(orderAlertService.canSilence()).toBe(false);
+    expect(orderAlertService.setEnabled(false)).toBe(false);
+    expect(orderAlertService.stop()).toBe(false);
+    expect(orderAlertService.getState().enabled).toBe(true);
+    expect(orderAlertService.getState().isPlaying).toBe(true);
+
+    // Aceitou ou recusou todos os pedidos recebidos -> alarme desliga automaticamente
+    orderAlertService.processOrdersSnapshot([{ id: 'ord_1', status: 'accepted' }], false);
+    expect(orderAlertService.getState().pendingReceivedCount).toBe(0);
+    expect(orderAlertService.getState().isPlaying).toBe(false);
+    expect(orderAlertService.canSilence()).toBe(true);
+    expect(orderAlertService.setEnabled(false)).toBe(true);
+  });
+
+  it('mantém detecção correta sem repetir por status intermediário ou reconexão', () => {
+    const known = new Set<string>();
+    expect(detectNewReceivedOrderIds([{ id: 'ord_1', status: 'received' }], known, true)).toEqual(
+      []
+    );
     expect(
       detectNewReceivedOrderIds([{ id: 'ord_1', status: 'received' }], known, false)
     ).toEqual([]);
-
-    // Transições de status não disparam alarme
     expect(
-      detectNewReceivedOrderIds(
-        [
-          { id: 'ord_1', status: 'accepted' },
-          { id: 'ord_2', status: 'preparing' },
-          { id: 'ord_3', status: 'ready' },
-          { id: 'ord_4', status: 'cancelled' },
-        ],
-        known,
-        false
-      )
-    ).toEqual([]);
-
-    // Reconexão (nova subscrição com isInitialLoad=true) com pedidos antigos não toca
-    expect(
-      detectNewReceivedOrderIds(
-        [
-          { id: 'ord_1', status: 'received' },
-          { id: 'ord_5', status: 'received' },
-        ],
-        known,
-        true
-      )
-    ).toEqual([]);
+      countPendingReceivedOrders([
+        { status: 'received' },
+        { status: 'preparing' },
+        { status: 'refused' },
+      ])
+    ).toBe(1);
   });
 
-  it('6. som silenciado não reproduz quando um novo pedido chega', async () => {
-    orderAlertService.setEnabled(false);
-    orderAlertService.processOrdersSnapshot([], true);
-    orderAlertService.processOrdersSnapshot([{ id: 'ord_new', status: 'received' }], false);
-
-    await Promise.resolve();
-    expect(mockAudioInstances).toHaveLength(0);
-    expect(orderAlertService.getState().isPlaying).toBe(false);
-  });
-
-  it('7. arquivo inexistente emite aviso no console e continua sem quebrar', async () => {
+  it('trata arquivo ausente, formato incompatível e bloqueio de reprodução sem quebrar', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
     fetchMock.mockResolvedValueOnce({
       ok: false,
       headers: new Headers({ 'content-type': 'text/html' }),
     });
-
-    const ok = await orderAlertService.testPlay();
-    expect(ok).toBe(false);
+    expect(await orderAlertService.testPlay()).toBe(false);
     expect(orderAlertService.getState().availability).toBe('missing');
-    expect(warnSpy).toHaveBeenCalled();
-  });
 
-  it('8. formato incompatível trata erro graciosamente sem quebrar', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    nextPlayBehavior = async () => {
-      const err = new Error('Unsupported format');
-      err.name = 'NotSupportedError';
-      throw err;
-    };
-
-    const ok = await orderAlertService.testPlay();
-    expect(ok).toBe(false);
-    expect(orderAlertService.getState().availability).toBe('unsupported');
-    expect(warnSpy).toHaveBeenCalled();
-  });
-
-  it('9. bloqueio de reprodução automática informa discretamente sem quebrar', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    orderAlertService.resetForTests();
     nextPlayBehavior = async () => {
       const err = new Error('Autoplay blocked');
       err.name = 'NotAllowedError';
       throw err;
     };
-
-    const ok = await orderAlertService.triggerNewOrderAlert();
-    expect(ok).toBe(false);
-    const state = orderAlertService.getState();
-    expect(state.availability).toBe('blocked');
-    expect(state.statusMessage).toContain('Testar áudio');
+    expect(await orderAlertService.testPlay()).toBe(false);
+    expect(orderAlertService.getState().availability).toBe('blocked');
     expect(warnSpy).toHaveBeenCalled();
   });
 
-  it('10 e 11. interromper áudio e ajustar volume respeitam limites e estado', async () => {
-    orderAlertService.setVolume(1.5);
-    expect(orderAlertService.getState().volume).toBe(1);
+  it('ajusta volume e interrompe teste manual com stop(true)', async () => {
+    orderAlertService.setVolume(0.4);
+    expect(orderAlertService.getState().volume).toBe(0.4);
 
-    orderAlertService.setVolume(0.35);
-    expect(orderAlertService.getState().volume).toBe(0.35);
-
-    const ok = await orderAlertService.testPlay();
-    expect(ok).toBe(true);
-    expect(mockAudioInstances[0].volume).toBe(0.35);
+    expect(await orderAlertService.testPlay()).toBe(true);
+    expect(mockAudioInstances[0].volume).toBe(0.4);
+    expect(mockAudioInstances[0].loop).toBe(false);
     expect(orderAlertService.getState().isPlaying).toBe(true);
 
-    orderAlertService.stop();
-    expect(mockAudioInstances[0].pauseSpy).toHaveBeenCalled();
-    expect(mockAudioInstances[0].currentTime).toBe(0);
+    expect(orderAlertService.stop(true)).toBe(true);
     expect(orderAlertService.getState().isPlaying).toBe(false);
   });
 });

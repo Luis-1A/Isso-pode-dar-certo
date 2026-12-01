@@ -9,6 +9,7 @@ export function Modal({
   title,
   subtitle,
   maxWidthClass = 'max-w-2xl',
+  dismissible = true,
   children,
 }: {
   open: boolean;
@@ -16,16 +17,17 @@ export function Modal({
   title?: string;
   subtitle?: string;
   maxWidthClass?: string;
+  dismissible?: boolean;
   children: React.ReactNode;
 }) {
   useEffect(() => {
-    if (!open) return;
+    if (!open || !dismissible) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, onClose, dismissible]);
 
   return (
     <AnimatePresence>
@@ -36,7 +38,7 @@ export function Modal({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.14 }}
-            onClick={onClose}
+            onClick={dismissible ? onClose : undefined}
             className="fixed inset-0 bg-stone-950/45"
           />
           <motion.div
@@ -60,14 +62,16 @@ export function Modal({
                     </p>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="p-2 -mr-1.5 rounded-lg text-[#78716C] hover:text-[#292524] hover:bg-[#F3F4F6] dark:hover:bg-stone-800 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]"
-                  aria-label="Fechar janela"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                {dismissible && (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="p-2 -mr-1.5 rounded-lg text-[#78716C] hover:text-[#292524] hover:bg-[#F3F4F6] dark:hover:bg-stone-800 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]"
+                    aria-label="Fechar janela"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             )}
             <div className="overflow-y-auto flex-1">{children}</div>

@@ -7,7 +7,6 @@ import {
   Send,
   Volume2,
   VolumeX,
-  Square,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useAuth } from '../../app/providers/AuthProvider';
@@ -83,6 +82,9 @@ export function AdminOrdersPage() {
   const [statusFilter, setStatusFilter] = useState<OrderFilterId>('all');
   const [searchTerm, setSearchTerm] = useState('');
 
+  // Toda vez que o administrador entra em Pedidos, pede permissão primeiro para ativar o alarme
+  const [alarmPromptOpen, setAlarmPromptOpen] = useState(true);
+
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [selectedDelivererId, setSelectedDelivererId] = useState('');
   const [pendingIrreversible, setPendingIrreversible] = useState<{
@@ -107,9 +109,13 @@ export function AdminOrdersPage() {
   const loyaltyEnabled = isModuleActive('loyalty');
 
   useEffect(() => {
+    orderAlertService.resetSessionPermission();
     const unsub = orderAlertService.subscribe(setAlertState);
     void orderAlertService.verifyAudioFile();
-    return () => unsub();
+    return () => {
+      unsub();
+      orderAlertService.resetSessionPermission();
+    };
   }, []);
 
   useEffect(() => {
@@ -255,11 +261,40 @@ export function AdminOrdersPage() {
     });
   }, [activeOrders, finishedOrders, statusFilter, searchTerm]);
 
+  const handleActivateAlarmPermission = async () => {
+    setAlarmPromptOpen(false);
+    const ok = await orderAlertService.grantSessionPermission();
+    if (!ok) {
+      const latest = orderAlertService.getState();
+      if (latest.statusMessage) {
+        showToast({
+          tone: 'error',
+          title: 'Não foi possível iniciar o alarme',
+          description: latest.statusMessage,
+        });
+      }
+    }
+  };
+
   const handleToggleSound = () => {
+    if (!alertState.sessionPermissionGranted) {
+      setAlarmPromptOpen(true);
+      return;
+    }
+
+    if (alertState.enabled && counts.received > 0) {
+      showToast({
+        tone: 'info',
+        title: 'Alarme bloqueado enquanto houver pedidos pendentes',
+        description: 'Aceite ou recuse os pedidos recebidos para desligar o alarme.',
+      });
+      return;
+    }
+
     const next = !alertState.enabled;
-    orderAlertService.setEnabled(next);
-    if (next) {
-      void orderAlertService.unlockFromInteraction();
+    const changed = orderAlertService.setEnabled(next);
+    if (changed && next) {
+      void orderAlertService.grantSessionPermission();
     }
   };
 
@@ -350,6 +385,7 @@ export function AdminOrdersPage() {
 
   const isViewingFinished =
     statusFilter === 'delivered' || statusFilter === 'cancelled_group';
+  const hasPendingReceived = counts.received > 0;
 
   return (
     <div className="space-y-5">
@@ -372,39 +408,42 @@ export function AdminOrdersPage() {
             />
           </div>
 
-          {alertState.isPlaying && (
-            <button
-              type="button"
-              onClick={() => orderAlertService.stop()}
-              title="Interromper toque"
-              aria-label="Interromper toque do alarme"
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-9 rounded-lg border border-[#E7E5E4] dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-medium text-[#DC2626] hover:bg-red-50 transition-colors cursor-pointer shrink-0"
-            >
-              <Square className="w-3.5 h-3.5 fill-current" />
-              <span className="hidden md:inline">Parar</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={handleToggleSound}
-            aria-pressed={alertState.enabled}
-            aria-label={alertState.enabled ? 'Silenciar alarme de pedidos' : 'Ativar alarme de pedidos'}
-            title={alertState.enabled ? 'Alarme ativo (clique para silenciar)' : 'Alarme silenciado (clique para ativar)'}
+            aria-pressed={alertState.enabled && alertState.sessionPermissionGranted}
+            aria-label={
+              hasPendingReceived
+                ? 'Alarme ativo até aceitar ou recusar pedidos'
+                : alertState.enabled
+                  ? 'Silenciar alarme de pedidos'
+                  : 'Ativar alarme de pedidos'
+            }
+            title={
+              hasPendingReceived
+                ? 'Aceite ou recuse todos os pedidos recebidos para desligar o alarme'
+                : alertState.enabled
+                  ? 'Alarme ativo'
+                  : 'Alarme silenciado'
+            }
             className={clsx(
               'inline-flex items-center gap-1.5 px-3 min-h-9 rounded-lg border text-xs font-medium transition-colors cursor-pointer shrink-0',
-              alertState.enabled
+              alertState.enabled && alertState.sessionPermissionGranted
                 ? 'border-orange-200 bg-orange-50/70 text-[#EA580C] dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300'
                 : 'border-[#E7E5E4] bg-white text-[#78716C] dark:border-stone-700 dark:bg-stone-900 dark:text-stone-400'
             )}
           >
-            {alertState.enabled ? (
+            {alertState.enabled && alertState.sessionPermissionGranted ? (
               <Volume2 className="w-4 h-4 shrink-0" />
             ) : (
               <VolumeX className="w-4 h-4 shrink-0" />
             )}
             <span className="hidden sm:inline">
-              {alertState.enabled ? 'Som ativo' : 'Silenciado'}
+              {hasPendingReceived && alertState.sessionPermissionGranted
+                ? 'Tocando'
+                : alertState.enabled && alertState.sessionPermissionGranted
+                  ? 'Alarme ativo'
+                  : 'Silenciado'}
             </span>
           </button>
         </div>
@@ -419,15 +458,15 @@ export function AdminOrdersPage() {
         />
       </div>
 
-      {/* Aviso discreto quando houver novo pedido aguardando atendimento */}
-      {counts.received > 0 && (
+      {/* Aviso discreto quando houver novo pedido aguardando aceite/recusa */}
+      {hasPendingReceived && (
         <div className="no-print rounded-lg border border-orange-200 dark:border-orange-900/60 bg-orange-50/70 dark:bg-orange-950/30 px-4 py-2.5 flex items-center justify-between gap-3 text-sm">
           <div className="flex items-center gap-2 min-w-0">
             <Bell className="w-4 h-4 text-[#EA580C] shrink-0" />
             <span className="font-medium text-[#292524] dark:text-stone-100 truncate">
               {counts.received === 1
-                ? '1 novo pedido aguardando atendimento'
-                : `${counts.received} novos pedidos aguardando atendimento`}
+                ? '1 novo pedido aguardando aceite ou recusa'
+                : `${counts.received} novos pedidos aguardando aceite ou recusa`}
             </span>
           </div>
           {statusFilter !== 'received' && (
@@ -439,22 +478,6 @@ export function AdminOrdersPage() {
               Ver novos
             </button>
           )}
-        </div>
-      )}
-
-      {/* Aviso discreto caso o navegador tenha bloqueado reprodução automática */}
-      {alertState.enabled && alertState.availability === 'blocked' && (
-        <div className="no-print flex items-center justify-between gap-3 px-1 text-xs text-[#78716C] dark:text-stone-400">
-          <span>
-            O navegador bloqueou a reprodução automática. Clique para liberar o som dos alertas.
-          </span>
-          <button
-            type="button"
-            onClick={() => void orderAlertService.testPlay()}
-            className="font-semibold text-[#EA580C] hover:underline whitespace-nowrap cursor-pointer"
-          >
-            Liberar som
-          </button>
         </div>
       )}
 
@@ -538,8 +561,11 @@ export function AdminOrdersPage() {
             </table>
           </Card>
 
-          {/* Lista Mobile compacta (um único container limpo, sem cartões gigantes) */}
-          <Card padding="none" className="md:hidden overflow-hidden no-print divide-y divide-[#E7E5E4] dark:divide-stone-800">
+          {/* Lista Mobile compacta */}
+          <Card
+            padding="none"
+            className="md:hidden overflow-hidden no-print divide-y divide-[#E7E5E4] dark:divide-stone-800"
+          >
             {visibleOrders.map((order) => (
               <div
                 key={order.id}
@@ -595,6 +621,38 @@ export function AdminOrdersPage() {
         </>
       )}
 
+      {/* Permissão obrigatória ao entrar na tela de Pedidos */}
+      <Modal
+        open={alarmPromptOpen}
+        onClose={() => {}}
+        dismissible={false}
+        maxWidthClass="max-w-md"
+      >
+        <div className="p-6 space-y-5">
+          <div className="flex items-start gap-3.5">
+            <div className="w-10 h-10 rounded-lg bg-orange-50 dark:bg-orange-950/50 text-[#F97316] flex items-center justify-center shrink-0">
+              <Bell className="w-5 h-5" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-base font-bold text-[#292524] dark:text-stone-100">
+                Ativar alarme de pedidos
+              </h2>
+              <p className="text-sm text-[#78716C] dark:text-stone-300 leading-relaxed">
+                Ative o alarme ao abrir esta tela para receber o aviso sonoro sempre que chegar um novo pedido. Enquanto o pedido não for aceito ou recusado, o alarme continuará tocando.
+              </p>
+            </div>
+          </div>
+
+          <Button
+            className="w-full"
+            onClick={() => void handleActivateAlarmPermission()}
+          >
+            <Volume2 className="w-4 h-4" />
+            Ativar alarme
+          </Button>
+        </div>
+      </Modal>
+
       {/* Modal de Detalhes completos do pedido */}
       <Modal
         open={Boolean(selectedOrder)}
@@ -634,6 +692,33 @@ export function AdminOrdersPage() {
                 Imprimir comanda
               </Button>
             </div>
+
+            {/* Ação rápida quando o pedido aguarda aceite ou recusa (desliga o alarme ao responder) */}
+            {selectedOrder.status === 'received' && (
+              <div className="no-print rounded-lg border border-[#E7E5E4] dark:border-stone-800 bg-[#F7F8FA] dark:bg-stone-950/60 p-4 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-sm font-medium text-[#292524] dark:text-stone-100">
+                  Pedido aguardando resposta
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={updatingOrderId === selectedOrder.id}
+                    onClick={() => requestStatusTransition(selectedOrder, 'refused')}
+                  >
+                    Recusar pedido
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={updatingOrderId === selectedOrder.id}
+                    onClick={() => void handleTransition(selectedOrder, 'accepted')}
+                  >
+                    Aceitar pedido
+                  </Button>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
               <div className="space-y-1">

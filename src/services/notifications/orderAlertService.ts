@@ -10,6 +10,8 @@ export type OrderAlertAvailability =
 
 export interface OrderAlertState {
   enabled: boolean;
+  sessionPermissionGranted: boolean;
+  pendingReceivedCount: number;
   volume: number;
   isPlaying: boolean;
   availability: OrderAlertAvailability;
@@ -51,14 +53,27 @@ function savePreferences(prefs: { enabled: boolean; volume: number }): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   } catch {
-    // Ignora falhas de armazenamento local (modo privado / cota)
+    // Ignora falhas de armazenamento local
   }
 }
 
 /**
- * Detecta apenas pedidos genuinamente novos com status `received`.
- * - Na primeira carga (`isInitialLoad = true`), apenas registra os IDs conhecidos sem disparar alarme.
- * - Em atualizações subsequentes ou reconexões, ignora IDs já vistos e pedidos em outros status.
+ * Conta quantos pedidos estão atualmente aguardando aceite/recusa (`status === 'received'`).
+ */
+export function countPendingReceivedOrders(
+  orders: ReadonlyArray<Pick<Order, 'status'>>
+): number {
+  let count = 0;
+  for (const order of orders) {
+    if (order.status === 'received') {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * Detecta IDs recém-chegados com status `received`.
  */
 export function detectNewReceivedOrderIds(
   orders: ReadonlyArray<Pick<Order, 'id' | 'status'>>,
@@ -76,7 +91,6 @@ export function detectNewReceivedOrderIds(
         }
       }
     } else {
-      // Mantém rastreado para evitar disparo duplicado caso haja oscilação em cache local
       knownIds.add(order.id);
     }
   }
@@ -97,6 +111,8 @@ class OrderAlertService {
     const prefs = loadPreferences();
     this.state = {
       enabled: prefs.enabled,
+      sessionPermissionGranted: false,
+      pendingReceivedCount: 0,
       volume: prefs.volume,
       isPlaying: false,
       availability: 'idle',
@@ -134,10 +150,15 @@ class OrderAlertService {
     if (!this.audio) {
       const el = new Audio(ORDER_ALERT_AUDIO.file);
       el.preload = 'auto';
-      el.loop = Boolean(ORDER_ALERT_AUDIO.loop);
+      el.loop = true;
       el.volume = this.state.volume;
 
       el.addEventListener('ended', () => {
+        if (this.state.pendingReceivedCount > 0 && this.state.sessionPermissionGranted) {
+          el.currentTime = 0;
+          void el.play().catch((err) => this.handlePlayError(err, false));
+          return;
+        }
         this.setState({ isPlaying: false });
       });
 
@@ -152,22 +173,20 @@ class OrderAlertService {
         this.fileExists = false;
         this.setState({
           isPlaying: false,
-          availability:
-            mediaError?.code === 4 ? 'unsupported' : 'missing',
+          availability: mediaError?.code === 4 ? 'unsupported' : 'missing',
           statusMessage:
             mediaError?.code === 4
               ? `Arquivo de áudio não encontrado ou formato incompatível (${ORDER_ALERT_AUDIO.file}).`
               : `Não foi possível carregar o áudio (${ORDER_ALERT_AUDIO.file}).`,
         });
         console.warn(
-          `[OrderAlertService] Áudio de alerta indisponível em "${ORDER_ALERT_AUDIO.file}". Adicione o arquivo em public/audio/ e confira o nome em src/config/TOC.ts.`
+          `[OrderAlertService] Áudio de alerta indisponível em "${ORDER_ALERT_AUDIO.file}".`
         );
       });
 
       this.audio = el;
     } else {
       this.audio.volume = this.state.volume;
-      this.audio.loop = Boolean(ORDER_ALERT_AUDIO.loop);
     }
 
     return this.audio;
@@ -181,7 +200,6 @@ class OrderAlertService {
     try {
       const res = await fetch(ORDER_ALERT_AUDIO.file, { method: 'HEAD' });
       const contentType = res.headers.get('content-type') ?? '';
-      // Em SPA fallback (Vite/Vercel), um 404 de asset pode retornar text/html
       if (!res.ok || contentType.includes('text/html')) {
         this.fileExists = false;
         this.setState({
@@ -189,7 +207,7 @@ class OrderAlertService {
           statusMessage: `Arquivo ${ORDER_ALERT_AUDIO.file} não encontrado em public/audio/.`,
         });
         console.warn(
-          `[OrderAlertService] Arquivo de áudio não encontrado: "${ORDER_ALERT_AUDIO.file}". Coloque um MP3/WAV/OGG em public/audio/ e atualize src/config/TOC.ts.`
+          `[OrderAlertService] Arquivo de áudio não encontrado: "${ORDER_ALERT_AUDIO.file}".`
         );
         return false;
       }
@@ -248,12 +266,70 @@ class OrderAlertService {
     }
   }
 
-  setEnabled(enabled: boolean): void {
+  /**
+   * Concede permissão explícita na entrada da Central de Pedidos e inicia o toque em loop
+   * caso já existam pedidos aguardando aceite ou recusa (`received`).
+   */
+  async grantSessionPermission(): Promise<boolean> {
+    this.setState({ sessionPermissionGranted: true, enabled: true });
+    savePreferences({ enabled: true, volume: this.state.volume });
+
+    const exists = await this.verifyAudioFile();
+    if (!exists) return false;
+
+    const el = this.ensureAudioElement();
+    if (!el) return false;
+
+    if (this.state.pendingReceivedCount > 0) {
+      return this.playLoop();
+    }
+
+    try {
+      const prevMuted = el.muted;
+      el.muted = true;
+      await el.play();
+      el.pause();
+      el.currentTime = 0;
+      el.muted = prevMuted;
+      this.setState({ availability: 'ready', statusMessage: null });
+      return true;
+    } catch (err) {
+      this.handlePlayError(err, true);
+      return false;
+    }
+  }
+
+  /**
+   * Reinicia a permissão de sessão ao entrar ou sair da Central de Pedidos.
+   */
+  resetSessionPermission(): void {
+    this.stopAudioElement();
+    this.setState({
+      sessionPermissionGranted: false,
+      isPlaying: false,
+    });
+  }
+
+  canSilence(): boolean {
+    return this.state.pendingReceivedCount === 0;
+  }
+
+  /**
+   * Desativar som só é permitido quando não há pedido `received` aguardando aceite ou recusa.
+   */
+  setEnabled(enabled: boolean): boolean {
+    if (!enabled && this.state.pendingReceivedCount > 0) {
+      return false;
+    }
     savePreferences({ enabled, volume: this.state.volume });
     if (!enabled) {
-      this.stop();
+      this.stopAudioElement();
     }
-    this.setState({ enabled });
+    this.setState({ enabled, isPlaying: enabled ? this.state.isPlaying : false });
+    if (enabled && this.state.pendingReceivedCount > 0 && this.state.sessionPermissionGranted) {
+      void this.playLoop();
+    }
+    return true;
   }
 
   setVolume(volume: number): void {
@@ -265,7 +341,18 @@ class OrderAlertService {
     this.setState({ volume: clamped });
   }
 
-  stop(): void {
+  /**
+   * Interrompe o som somente se não houver pedidos aguardando aceite/recusa (ou em teste manual).
+   */
+  stop(forceForTest = false): boolean {
+    if (!forceForTest && this.state.pendingReceivedCount > 0) {
+      return false;
+    }
+    this.stopAudioElement();
+    return true;
+  }
+
+  private stopAudioElement(): void {
     if (this.audio) {
       try {
         this.audio.pause();
@@ -285,7 +372,7 @@ class OrderAlertService {
       this.setState({
         isPlaying: false,
         availability: 'blocked',
-        statusMessage: 'Clique no painel ou em "Testar áudio" para liberar o alarme no navegador.',
+        statusMessage: 'Clique em "Ativar alarme" para liberar o som no navegador.',
       });
       if (!silentUnlock) {
         console.warn('[OrderAlertService] Reprodução automática bloqueada pelo navegador.');
@@ -310,15 +397,14 @@ class OrderAlertService {
     console.warn('[OrderAlertService] Erro ao reproduzir alarme:', err);
   }
 
-  private async playInternal(allowRestart: boolean): Promise<boolean> {
+  private async playLoop(): Promise<boolean> {
     const exists = await this.verifyAudioFile();
     if (!exists) return false;
 
     const el = this.ensureAudioElement();
     if (!el) return false;
 
-    if (this.state.isPlaying && !allowRestart) {
-      // Evita sobreposição caso múltiplos pedidos cheguem simultaneamente
+    if (this.state.isPlaying) {
       return true;
     }
 
@@ -326,7 +412,7 @@ class OrderAlertService {
       el.pause();
       el.currentTime = 0;
       el.volume = this.state.volume;
-      el.loop = Boolean(ORDER_ALERT_AUDIO.loop);
+      el.loop = true;
       await el.play();
       this.setState({ isPlaying: true, availability: 'ready', statusMessage: null });
       return true;
@@ -337,22 +423,34 @@ class OrderAlertService {
   }
 
   /**
-   * Dispara o alarme somente se o som estiver ativado e não houver outro toque em andamento.
-   */
-  async triggerNewOrderAlert(): Promise<boolean> {
-    if (!this.state.enabled) return false;
-    return this.playInternal(false);
-  }
-
-  /**
-   * Teste manual acionado pelo administrador (não cria pedido fictício).
+   * Teste manual acionado em Configurações (não altera fila real e toca uma única vez).
    */
   async testPlay(): Promise<boolean> {
-    return this.playInternal(true);
+    const exists = await this.verifyAudioFile();
+    if (!exists) return false;
+
+    const el = this.ensureAudioElement();
+    if (!el) return false;
+
+    try {
+      el.pause();
+      el.currentTime = 0;
+      el.volume = this.state.volume;
+      el.loop = false;
+      await el.play();
+      this.setState({ isPlaying: true, availability: 'ready', statusMessage: null });
+      return true;
+    } catch (err) {
+      this.handlePlayError(err, false);
+      return false;
+    }
   }
 
   /**
-   * Avalia um snapshot de pedidos ativos e toca o alarme somente para novos pedidos `received`.
+   * Atualiza a contagem de pedidos `received` pendentes:
+   * - Enquanto houver ao menos 1 pedido `received` e a permissão da tela de pedidos tiver sido concedida,
+   *   o alarme permanece tocando em loop contínuo.
+   * - Só para automaticamente quando todos os pedidos `received` forem aceitos ou recusados.
    */
   processOrdersSnapshot(
     orders: ReadonlyArray<Pick<Order, 'id' | 'status'>>,
@@ -363,9 +461,18 @@ class OrderAlertService {
       this.knownOrderIds,
       isInitialSnapshot
     );
-    if (newlyReceived.length > 0 && this.state.enabled) {
-      void this.triggerNewOrderAlert();
+    const pendingReceivedCount = countPendingReceivedOrders(orders);
+
+    if (pendingReceivedCount !== this.state.pendingReceivedCount) {
+      this.setState({ pendingReceivedCount });
     }
+
+    if (pendingReceivedCount === 0) {
+      this.stopAudioElement();
+    } else if (this.state.sessionPermissionGranted && this.state.enabled) {
+      void this.playLoop();
+    }
+
     return newlyReceived;
   }
 
@@ -373,7 +480,7 @@ class OrderAlertService {
    * Reinicia apenas o estado em memória (útil para testes unitários).
    */
   resetForTests(): void {
-    this.stop();
+    this.stopAudioElement();
     this.knownOrderIds.clear();
     this.checkedFile = false;
     this.fileExists = true;
@@ -381,6 +488,8 @@ class OrderAlertService {
     const prefs = loadPreferences();
     this.state = {
       enabled: prefs.enabled,
+      sessionPermissionGranted: false,
+      pendingReceivedCount: 0,
       volume: prefs.volume,
       isPlaying: false,
       availability: 'idle',

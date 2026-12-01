@@ -465,14 +465,23 @@ export function AdminSettingsPage() {
                 Ativar som para novos pedidos
               </span>
               <span className="text-xs text-[#78716C] dark:text-stone-400">
-                Toca uma vez quando um pedido novo entra com status Recebido. Preferência salva neste dispositivo.
+                Toca em loop contínuo ao entrar na Central de Pedidos enquanto houver pedidos aguardando aceite ou recusa.
               </span>
             </div>
             <input
               type="checkbox"
               checked={alertState.enabled}
-              onChange={(e) => orderAlertService.setEnabled(e.target.checked)}
-              className="w-4 h-4 accent-[#F97316] shrink-0"
+              disabled={alertState.pendingReceivedCount > 0}
+              onChange={(e) => {
+                const ok = orderAlertService.setEnabled(e.target.checked);
+                if (!ok) {
+                  showToast({
+                    tone: 'info',
+                    title: 'Aceite ou recuse os pedidos pendentes para desativar o alarme',
+                  });
+                }
+              }}
+              className="w-4 h-4 accent-[#F97316] shrink-0 disabled:opacity-50"
             />
           </label>
 
@@ -511,12 +520,12 @@ export function AdminSettingsPage() {
               Testar áudio
             </Button>
 
-            {alertState.isPlaying && (
+            {alertState.isPlaying && alertState.pendingReceivedCount === 0 && (
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
-                onClick={() => orderAlertService.stop()}
+                onClick={() => orderAlertService.stop(true)}
                 className="text-[#DC2626]"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
