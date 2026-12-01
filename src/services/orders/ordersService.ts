@@ -20,15 +20,26 @@ import { OperationType, handleFirestoreError } from '../../core/errors/firestore
 import type {
   Address,
   CartItem,
+  Coupon,
   DeliveryMode,
   Order,
   OrderStatus,
   OrderTrackingPublic,
   PaymentMethod,
+  Product,
+  StoreSettings,
 } from '../../types/domain';
 import { createId, createTrackingCode, createTrackingToken } from '../../utils/formatters';
-import { canTransitionOrderStatus } from '../../utils/pricing';
+import {
+  calculateCartTotals,
+  calculateCustomizedUnitPrice,
+  canTransitionOrderStatus,
+  isStoreCurrentlyOpen,
+} from '../../utils/pricing';
 import { integrationsConfig } from '../../config/checkout';
+import { businessConfig } from '../../config/business';
+import { SEED_PRODUCTS } from '../seed/initialCatalog';
+import { couponsService } from '../coupons/couponsService';
 
 const RECENT_ORDERS_STORAGE_KEY = 'pizza_suas_recent_orders';
 
@@ -133,6 +144,153 @@ export interface ServerQuoteResponse {
   error?: string;
 }
 
+async function computeFirestoreQuoteFallback(payload: {
+  items: CartItem[];
+  deliveryMode: DeliveryMode;
+  neighborhood?: string;
+  couponCode?: string;
+  scheduledFor?: string;
+}): Promise<ServerQuoteResponse> {
+  const [productsSnap, settingsSnap] = await Promise.all([
+    getDocs(collection(db, 'products')),
+    getDoc(doc(db, 'storeSettings', 'public')),
+  ]);
+
+  const catalog: Product[] = productsSnap.empty
+    ? SEED_PRODUCTS
+    : productsSnap.docs.map((d) => ({ ...(d.data() as Omit<Product, 'id'>), id: d.id }));
+  const settings: StoreSettings = settingsSnap.exists()
+    ? { ...businessConfig, ...(settingsSnap.data() as Partial<StoreSettings>) }
+    : businessConfig;
+
+  if (!payload.scheduledFor) {
+    const openCheck = isStoreCurrentlyOpen(settings);
+    if (!openCheck.isOpen) {
+      throw new Error(`Loja fechada no momento: ${openCheck.reason}.`);
+    }
+  }
+  if (payload.deliveryMode === 'delivery' && !settings.acceptDelivery) {
+    throw new Error('Entrega indisponível no momento.');
+  }
+  if (payload.deliveryMode === 'pickup' && !settings.acceptPickup) {
+    throw new Error('Retirada no balcão indisponível no momento.');
+  }
+
+  const validatedCartItems: CartItem[] = [];
+  const validatedOrderItems: Order['items'] = [];
+
+  for (const clientItem of payload.items) {
+    const baseProduct = catalog.find((p) => p.id === clientItem.productId && p.active);
+    if (!baseProduct || !baseProduct.available) {
+      throw new Error(`Produto "${clientItem.productName}" não está disponível no momento.`);
+    }
+
+    const qty = Math.max(1, Math.min(50, Math.floor(Number(clientItem.quantity) || 1)));
+    const sizeObj =
+      baseProduct.sizes.find((s) => s.id === clientItem.customization?.sizeId) ??
+      baseProduct.sizes[0];
+    if (!sizeObj) {
+      throw new Error(`Tamanho inválido para ${baseProduct.name}.`);
+    }
+
+    const requestedFlavorIds = clientItem.customization?.flavorIds ?? [baseProduct.id];
+    const flavorProducts = requestedFlavorIds
+      .slice(0, baseProduct.allowMultipleFlavors ? baseProduct.maxFlavors : 1)
+      .map((fid) => catalog.find((p) => p.id === fid && p.active && p.available))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+    if (flavorProducts.length === 0) flavorProducts.push(baseProduct);
+
+    const requestedAddons = (clientItem.customization?.addons ?? [])
+      .map((a) => {
+        const def = baseProduct.addons.find((ad) => ad.id === a.id);
+        if (!def || a.quantity <= 0) return null;
+        return {
+          id: def.id,
+          name: def.name,
+          price: def.price,
+          quantity: Math.min(def.maxQty, Math.floor(a.quantity)),
+        };
+      })
+      .filter((a): a is { id: string; name: string; price: number; quantity: number } => Boolean(a));
+
+    const unitPrice = calculateCustomizedUnitPrice(
+      baseProduct,
+      sizeObj.id,
+      flavorProducts,
+      requestedAddons
+    );
+
+    validatedCartItems.push({ ...clientItem, quantity: qty, unitPrice });
+    validatedOrderItems.push({
+      productId: baseProduct.id,
+      productName: baseProduct.name,
+      sizeLabel: sizeObj.label,
+      flavors: flavorProducts.map((f) => f.name),
+      addons: requestedAddons.map((a) => ({ name: a.name, quantity: a.quantity, price: a.price })),
+      removedIngredients: (clientItem.customization?.removedIngredients ?? []).slice(0, 20),
+      notes: String(clientItem.customization?.notes ?? '').slice(0, 200),
+      quantity: qty,
+      unitPrice,
+      lineTotal: Number((unitPrice * qty).toFixed(2)),
+    });
+  }
+
+  let deliveryFee = 0;
+  let estimatedMinutes = settings.estimatedMinutes;
+  if (payload.deliveryMode === 'delivery') {
+    const zone = payload.neighborhood
+      ? settings.deliveryZones.find(
+          (z) =>
+            z.active && z.neighborhood.toLowerCase() === payload.neighborhood!.trim().toLowerCase()
+        )
+      : undefined;
+    deliveryFee = zone ? zone.fee : settings.deliveryFee;
+    if (zone) estimatedMinutes = zone.estimatedMinutes;
+  }
+
+  let coupon: Coupon | null = null;
+  if (payload.couponCode?.trim()) {
+    coupon = await couponsService.getCouponByCode(payload.couponCode);
+    if (!coupon || !coupon.active) {
+      throw new Error(`Cupom "${payload.couponCode.trim().toUpperCase()}" inválido ou inativo.`);
+    }
+    if (coupon.usedCount >= coupon.maxUses) {
+      throw new Error(`Cupom "${coupon.code}" atingiu o limite de usos.`);
+    }
+    if (coupon.expiresAt && new Date(coupon.expiresAt).getTime() < Date.now()) {
+      throw new Error(`Cupom "${coupon.code}" expirado.`);
+    }
+  }
+
+  const totals = calculateCartTotals(
+    validatedCartItems,
+    payload.deliveryMode,
+    deliveryFee,
+    coupon
+  );
+  if (totals.subtotal < settings.minOrderValue) {
+    throw new Error(
+      `Pedido mínimo de R$ ${settings.minOrderValue.toFixed(2).replace('.', ',')} não atingido.`
+    );
+  }
+  if (coupon && totals.subtotal < coupon.minOrderValue) {
+    throw new Error(
+      `O cupom ${coupon.code} exige pedido mínimo de R$ ${coupon.minOrderValue.toFixed(2).replace('.', ',')}.`
+    );
+  }
+
+  return {
+    valid: true,
+    subtotal: totals.subtotal,
+    discount: totals.discount,
+    deliveryFee: totals.deliveryFee,
+    total: totals.total,
+    estimatedMinutes,
+    appliedCouponCode: coupon && totals.discount > 0 ? coupon.code : undefined,
+    validatedItems: validatedOrderItems,
+  };
+}
+
 export const ordersService = {
   async validateOrderOnServer(payload: {
     items: CartItem[];
@@ -141,17 +299,40 @@ export const ordersService = {
     couponCode?: string;
     scheduledFor?: string;
   }): Promise<ServerQuoteResponse> {
-    const response = await fetch(`${integrationsConfig.apiBaseUrl}/checkout/quote`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    try {
+      const response = await fetch(`${integrationsConfig.apiBaseUrl}/checkout/quote`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
 
-    const data = (await response.json()) as ServerQuoteResponse;
-    if (!response.ok || !data.valid) {
-      throw new Error(data.error || 'Não foi possível validar o pedido no servidor.');
+      const rawText = await response.text();
+      let data: ServerQuoteResponse | null = null;
+      try {
+        data = JSON.parse(rawText) as ServerQuoteResponse;
+      } catch {
+        data = null;
+      }
+
+      if (data) {
+        if (!response.ok || !data.valid) {
+          throw new Error(data.error || 'Não foi possível validar o pedido no servidor.');
+        }
+        return data;
+      }
+    } catch (err) {
+      if (err instanceof Error && !err.message.includes('Failed to fetch')) {
+        // Business validation errors returned by server must propagate directly
+        if (
+          !err.message.includes('Unexpected token') &&
+          !err.message.includes('JSON')
+        ) {
+          throw err;
+        }
+      }
     }
-    return data;
+
+    return computeFirestoreQuoteFallback(payload);
   },
 
   async createOrder(input: CreateOrderInput): Promise<{ orderId: string; trackingCode: string; trackingToken: string }> {

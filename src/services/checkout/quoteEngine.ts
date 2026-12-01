@@ -71,19 +71,6 @@ function decodeFirestoreDoc(doc: { name: string; fields?: Record<string, Firesto
   return out;
 }
 
-async function fetchFirestoreCollection(collectionName: string): Promise<Array<Record<string, unknown>>> {
-  const { projectId, firestoreDatabaseId } = resolveFirebaseCoordinates();
-  if (!projectId) return [];
-  try {
-    const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${collectionName}?pageSize=100`;
-    const res = await fetch(url);
-    if (!res.ok) return [];
-    const data = (await res.json()) as { documents?: Array<{ name: string; fields?: Record<string, FirestoreValue> }> };
-    return (data.documents ?? []).map(decodeFirestoreDoc);
-  } catch {
-    return [];
-  }
-}
 
 async function fetchFirestoreDoc(docPath: string): Promise<Record<string, unknown> | null> {
   const { projectId, firestoreDatabaseId } = resolveFirebaseCoordinates();
@@ -123,13 +110,24 @@ export async function computeAuthoritativeQuote(payload: QuoteInputPayload): Pro
     return { status: 400, body: { valid: false, error: 'Modalidade de entrega inválida.' } };
   }
 
-  const [remoteProducts, remoteSettings] = await Promise.all([
-    fetchFirestoreCollection('products'),
+  const uniqueProductIds = Array.from(
+    new Set(
+      items.flatMap((it) => [
+        it.productId,
+        ...(Array.isArray(it.customization?.flavorIds) ? it.customization.flavorIds : []),
+      ])
+    )
+  ).filter((id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id));
+
+  const [fetchedProducts, remoteSettings] = await Promise.all([
+    Promise.all(uniqueProductIds.map((id) => fetchFirestoreDoc(`products/${id}`))),
     fetchFirestoreDoc('storeSettings/public'),
   ]);
 
-  const catalog: Product[] =
-    remoteProducts.length > 0 ? (remoteProducts as unknown as Product[]) : SEED_PRODUCTS;
+  const remoteCatalog = fetchedProducts.filter(
+    (p): p is Record<string, unknown> => Boolean(p)
+  ) as unknown as Product[];
+  const catalog: Product[] = remoteCatalog.length > 0 ? remoteCatalog : SEED_PRODUCTS;
   const settings: StoreSettings = remoteSettings
     ? { ...businessConfig, ...(remoteSettings as Partial<StoreSettings>) }
     : businessConfig;
