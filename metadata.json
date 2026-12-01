@@ -1,0 +1,5 @@
+{
+  "name": "Pizza Yashima",
+  "description": "Sistema modular de pedidos, personalização e gerenciamento para pizzarias com arquitetura independente por cliente.",
+  "requestFramePermissions": []
+}

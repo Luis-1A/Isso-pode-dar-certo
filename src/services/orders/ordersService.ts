@@ -1,0 +1,474 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  where,
+  writeBatch,
+  type DocumentData,
+  type Timestamp,
+  type Unsubscribe,
+  type UpdateData,
+} from 'firebase/firestore';
+import { auth, db } from '../firebase/client';
+import { OperationType, handleFirestoreError } from '../../core/errors/firestoreError';
+import type {
+  Address,
+  CartItem,
+  DeliveryMode,
+  Order,
+  OrderStatus,
+  OrderTrackingPublic,
+  PaymentMethod,
+} from '../../types/domain';
+import { createId, createTrackingCode, createTrackingToken } from '../../utils/formatters';
+import { canTransitionOrderStatus } from '../../utils/pricing';
+import { integrationsConfig } from '../../config/checkout';
+
+const RECENT_ORDERS_STORAGE_KEY = 'pizza_suas_recent_orders';
+
+export interface LocalRecentOrder {
+  orderId: string;
+  trackingCode: string;
+  trackingToken: string;
+  total: number;
+  deliveryMode: DeliveryMode;
+  createdAt: string;
+  itemsSummary: Array<{
+    productName: string;
+    sizeLabel: string;
+    quantity: number;
+    flavors: string[];
+  }>;
+}
+
+export function getLocalRecentOrders(): LocalRecentOrder[] {
+  try {
+    const raw = localStorage.getItem(RECENT_ORDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as LocalRecentOrder[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalRecentOrder(order: LocalRecentOrder): void {
+  try {
+    const current = getLocalRecentOrders().filter((o) => o.trackingToken !== order.trackingToken);
+    localStorage.setItem(RECENT_ORDERS_STORAGE_KEY, JSON.stringify([order, ...current].slice(0, 20)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function normalizeTimestamp(val: unknown): string {
+  if (!val) return new Date().toISOString();
+  if (typeof val === 'string') return val;
+  if (typeof (val as Timestamp).toDate === 'function') {
+    return (val as Timestamp).toDate().toISOString();
+  }
+  return new Date().toISOString();
+}
+
+function mapOrderDoc(id: string, data: Record<string, unknown>): Order {
+  return {
+    id,
+    userId: String(data.userId ?? ''),
+    trackingCode: String(data.trackingCode ?? ''),
+    trackingToken: String(data.trackingToken ?? ''),
+    idempotencyKey: String(data.idempotencyKey ?? ''),
+    customerName: String(data.customerName ?? ''),
+    customerPhone: String(data.customerPhone ?? ''),
+    deliveryMode: (data.deliveryMode as DeliveryMode) ?? 'delivery',
+    address: data.address as Address | undefined,
+    paymentMethod: (data.paymentMethod as PaymentMethod) ?? 'pix',
+    changeFor: typeof data.changeFor === 'number' ? data.changeFor : undefined,
+    items: (data.items as Order['items']) ?? [],
+    subtotal: Number(data.subtotal ?? 0),
+    discount: Number(data.discount ?? 0),
+    couponCode: typeof data.couponCode === 'string' ? data.couponCode : undefined,
+    deliveryFee: Number(data.deliveryFee ?? 0),
+    total: Number(data.total ?? 0),
+    status: (data.status as OrderStatus) ?? 'received',
+    statusHistory: (data.statusHistory as Order['statusHistory']) ?? [],
+    scheduledFor: typeof data.scheduledFor === 'string' ? data.scheduledFor : undefined,
+    delivererId: typeof data.delivererId === 'string' ? data.delivererId : undefined,
+    notes: typeof data.notes === 'string' ? data.notes : undefined,
+    createdAt: normalizeTimestamp(data.createdAt),
+    updatedAt: normalizeTimestamp(data.updatedAt),
+  };
+}
+
+export interface CreateOrderInput {
+  userId: string;
+  idempotencyKey: string;
+  customerName: string;
+  customerPhone: string;
+  deliveryMode: DeliveryMode;
+  address?: Address;
+  paymentMethod: PaymentMethod;
+  changeFor?: number;
+  items: CartItem[];
+  couponCode?: string;
+  scheduledFor?: string;
+  notes?: string;
+  estimatedMinutes: number;
+}
+
+export interface ServerQuoteResponse {
+  valid: boolean;
+  subtotal: number;
+  discount: number;
+  deliveryFee: number;
+  total: number;
+  estimatedMinutes: number;
+  appliedCouponCode?: string;
+  validatedItems: Order['items'];
+  error?: string;
+}
+
+export const ordersService = {
+  async validateOrderOnServer(payload: {
+    items: CartItem[];
+    deliveryMode: DeliveryMode;
+    neighborhood?: string;
+    couponCode?: string;
+    scheduledFor?: string;
+  }): Promise<ServerQuoteResponse> {
+    const response = await fetch(`${integrationsConfig.apiBaseUrl}/checkout/quote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = (await response.json()) as ServerQuoteResponse;
+    if (!response.ok || !data.valid) {
+      throw new Error(data.error || 'Não foi possível validar o pedido no servidor.');
+    }
+    return data;
+  },
+
+  async createOrder(input: CreateOrderInput): Promise<{ orderId: string; trackingCode: string; trackingToken: string }> {
+    const localIdempKey = `pizza_suas_idemp_done_${input.idempotencyKey}`;
+    try {
+      const cached = localStorage.getItem(localIdempKey);
+      if (cached) {
+        return JSON.parse(cached) as { orderId: string; trackingCode: string; trackingToken: string };
+      }
+    } catch {
+      // ignore
+    }
+
+    // 1. Idempotência no Firestore apenas quando autenticado
+    if (auth.currentUser) {
+      try {
+        const existingQuery = query(
+          collection(db, 'orders'),
+          where('userId', '==', input.userId),
+          where('idempotencyKey', '==', input.idempotencyKey),
+          limit(1)
+        );
+        const existingSnap = await getDocs(existingQuery);
+        if (!existingSnap.empty) {
+          const docSnap = existingSnap.docs[0];
+          const data = docSnap.data();
+          return {
+            orderId: docSnap.id,
+            trackingCode: String(data.trackingCode),
+            trackingToken: String(data.trackingToken),
+          };
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, 'orders');
+      }
+    }
+
+    // 2. Validação server-side de preços, disponibilidade, cupom, taxa e horário
+    const quote = await this.validateOrderOnServer({
+      items: input.items,
+      deliveryMode: input.deliveryMode,
+      neighborhood: input.address?.neighborhood,
+      couponCode: input.couponCode,
+      scheduledFor: input.scheduledFor,
+    });
+
+    const safeIdempSuffix = input.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const orderId = safeIdempSuffix ? `ord_${safeIdempSuffix}` : createId('ord');
+    const trackingCode = createTrackingCode();
+    const trackingToken = createTrackingToken();
+    const nowIso = new Date().toISOString();
+
+    const initialHistory = [
+      {
+        status: 'received' as const,
+        changedAt: nowIso,
+        changedBy: input.userId,
+        reason: 'Pedido enviado pelo cliente',
+      },
+    ];
+
+    const trackingHistory = [
+      {
+        status: 'received' as const,
+        changedAt: nowIso,
+        reason: 'Pedido recebido pela pizzaria',
+      },
+    ];
+
+    const orderPayload: Record<string, unknown> = {
+      userId: input.userId,
+      trackingCode,
+      trackingToken,
+      idempotencyKey: input.idempotencyKey,
+      customerName: input.customerName.trim(),
+      customerPhone: input.customerPhone.trim(),
+      deliveryMode: input.deliveryMode,
+      paymentMethod: input.paymentMethod,
+      items: quote.validatedItems,
+      subtotal: quote.subtotal,
+      discount: quote.discount,
+      deliveryFee: quote.deliveryFee,
+      total: quote.total,
+      status: 'received',
+      statusHistory: initialHistory,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (input.deliveryMode === 'delivery' && input.address) {
+      orderPayload.address = input.address;
+    }
+    if (input.paymentMethod === 'cash' && typeof input.changeFor === 'number' && input.changeFor > 0) {
+      orderPayload.changeFor = input.changeFor;
+    }
+    if (quote.appliedCouponCode) {
+      orderPayload.couponCode = quote.appliedCouponCode;
+    }
+    if (input.scheduledFor) {
+      orderPayload.scheduledFor = input.scheduledFor;
+    }
+    if (input.notes?.trim()) {
+      orderPayload.notes = input.notes.trim();
+    }
+
+    const itemsSummary = quote.validatedItems.map((i) => ({
+      productName: i.productName,
+      sizeLabel: i.sizeLabel,
+      quantity: i.quantity,
+      flavors: i.flavors,
+    }));
+
+    const trackingPayload = {
+      orderId,
+      trackingCode,
+      deliveryMode: input.deliveryMode,
+      estimatedMinutes: quote.estimatedMinutes || input.estimatedMinutes,
+      status: 'received',
+      statusHistory: trackingHistory,
+      itemsSummary,
+      total: quote.total,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'orders', orderId), orderPayload);
+      batch.set(doc(db, 'orderTracking', trackingToken), trackingPayload);
+
+      if (quote.appliedCouponCode && auth.currentUser?.emailVerified) {
+        const couponRef = doc(db, 'coupons', quote.appliedCouponCode);
+        const couponSnap = await getDoc(couponRef);
+        if (couponSnap.exists()) {
+          const currentUsed = Number(couponSnap.data().usedCount ?? 0);
+          batch.update(couponRef, {
+            usedCount: currentUsed + 1,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      await batch.commit();
+
+      const result = { orderId, trackingCode, trackingToken };
+      saveLocalRecentOrder({
+        ...result,
+        total: quote.total,
+        deliveryMode: input.deliveryMode,
+        createdAt: nowIso,
+        itemsSummary,
+      });
+      try {
+        localStorage.setItem(localIdempKey, JSON.stringify(result));
+      } catch {
+        // ignore
+      }
+      return result;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `orders/${orderId}`);
+    }
+  },
+
+  subscribeCustomerOrders(userId: string, onData: (orders: Order[]) => void): Unsubscribe {
+    const q = query(
+      collection(db, 'orders'),
+      where('userId', '==', userId),
+      orderBy('createdAt', 'desc'),
+      limit(30)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        onData(snap.docs.map((d) => mapOrderDoc(d.id, d.data())));
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'orders')
+    );
+  },
+
+  subscribeAdminOrders(onData: (orders: Order[]) => void, maxRows = 60): Unsubscribe {
+    const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(maxRows));
+    return onSnapshot(
+      q,
+      (snap) => {
+        onData(snap.docs.map((d) => mapOrderDoc(d.id, d.data())));
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'orders')
+    );
+  },
+
+  subscribePublicTracking(
+    trackingToken: string,
+    onData: (tracking: OrderTrackingPublic | null) => void,
+    onError?: (err: Error) => void
+  ): Unsubscribe {
+    const ref = doc(db, 'orderTracking', trackingToken);
+    return onSnapshot(
+      ref,
+      (snap) => {
+        if (!snap.exists()) {
+          onData(null);
+          return;
+        }
+        const d = snap.data();
+        onData({
+          orderId: String(d.orderId),
+          trackingCode: String(d.trackingCode),
+          deliveryMode: d.deliveryMode as DeliveryMode,
+          estimatedMinutes: Number(d.estimatedMinutes ?? 40),
+          status: d.status as OrderStatus,
+          statusHistory: (d.statusHistory as OrderTrackingPublic['statusHistory']) ?? [],
+          itemsSummary: (d.itemsSummary as OrderTrackingPublic['itemsSummary']) ?? [],
+          total: Number(d.total ?? 0),
+          createdAt: normalizeTimestamp(d.createdAt),
+          updatedAt: normalizeTimestamp(d.updatedAt),
+        });
+      },
+      (error) => {
+        if (onError) onError(error);
+        else handleFirestoreError(error, OperationType.GET, `orderTracking/${trackingToken}`);
+      }
+    );
+  },
+
+  async updateOrderStatus(params: {
+    order: Order;
+    nextStatus: OrderStatus;
+    actorUid: string;
+    reason?: string;
+    delivererId?: string;
+  }): Promise<void> {
+    const { order, nextStatus, actorUid, reason, delivererId } = params;
+    if (!canTransitionOrderStatus(order.status, nextStatus)) {
+      throw new Error(`Transição inválida de "${order.status}" para "${nextStatus}".`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextHistory = [
+      ...order.statusHistory,
+      {
+        status: nextStatus,
+        changedAt: nowIso,
+        changedBy: actorUid,
+        ...(reason ? { reason } : {}),
+      },
+    ];
+
+    const trackingHistory = nextHistory.map((h) => ({
+      status: h.status,
+      changedAt: h.changedAt,
+      ...(h.reason ? { reason: h.reason } : {}),
+    }));
+
+    try {
+      const batch = writeBatch(db);
+      const orderUpdate: UpdateData<DocumentData> = {
+        status: nextStatus,
+        statusHistory: nextHistory,
+        updatedAt: serverTimestamp(),
+      };
+      if (delivererId !== undefined) {
+        orderUpdate.delivererId = delivererId;
+      }
+
+      batch.update(doc(db, 'orders', order.id), orderUpdate);
+      batch.update(doc(db, 'orderTracking', order.trackingToken), {
+        status: nextStatus,
+        statusHistory: trackingHistory,
+        updatedAt: serverTimestamp(),
+      });
+
+      const logId = createId('log');
+      batch.set(doc(db, 'auditLogs', logId), {
+        actorUid,
+        action: `order.status.${nextStatus}`,
+        targetType: 'order',
+        targetId: order.id,
+        summary: `Pedido ${order.trackingCode} atualizado para ${nextStatus}${reason ? `: ${reason}` : ''}`,
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `orders/${order.id}`);
+    }
+  },
+
+  async cancelOrderByCustomer(order: Order, userId: string, reason = 'Cancelado pelo cliente'): Promise<void> {
+    if (!['received', 'accepted'].includes(order.status)) {
+      throw new Error('Pedidos já em preparação não podem ser cancelados online.');
+    }
+    const nowIso = new Date().toISOString();
+    const nextHistory = [
+      ...order.statusHistory,
+      { status: 'cancelled' as const, changedAt: nowIso, changedBy: userId, reason },
+    ];
+    const trackingHistory = nextHistory.map((h) => ({
+      status: h.status,
+      changedAt: h.changedAt,
+      ...(h.reason ? { reason: h.reason } : {}),
+    }));
+
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'orders', order.id), {
+        status: 'cancelled',
+        statusHistory: nextHistory,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'orderTracking', order.trackingToken), {
+        status: 'cancelled',
+        statusHistory: trackingHistory,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `orders/${order.id}`);
+    }
+  },
+};

@@ -1,0 +1,12 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="64" height="64" rx="16" fill="#FFF7ED"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" stroke="#F97316" stroke-width="2.5"/>
+  <!-- Stylized Wood-Fired Oven Arch + Pizza Slice -->
+  <path d="M14 48C14 31 21 16 32 14C43 16 50 31 50 48H14Z" fill="#DC4938"/>
+  <path d="M21 48L32 20L43 48H21Z" fill="#F97316"/>
+  <path d="M25 46L32 28L39 46H25Z" fill="#FFF7ED"/>
+  <circle cx="32" cy="37" r="3" fill="#DC4938"/>
+  <circle cx="29" cy="43" r="2.2" fill="#DC4938"/>
+  <circle cx="35.5" cy="42.5" r="2.2" fill="#DC4938"/>
+  <path d="M18 48H46" stroke="#292524" stroke-width="3" stroke-linecap="round"/>
+</svg>

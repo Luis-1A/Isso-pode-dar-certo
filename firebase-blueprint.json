@@ -1,0 +1,388 @@
+{
+  "entities": {
+    "Category": {
+      "title": "Category",
+      "description": "Categoria de produtos do cardápio da pizzaria.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "order": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "order", "active", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Item do cardápio com tamanhos, regras de múltiplos sabores, adicionais e ingredientes.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 90, "pattern": "^[a-z0-9\\-]+$" },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "description": { "type": "string", "minLength": 4, "maxLength": 400 },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "basePrice": { "type": "number" },
+        "active": { "type": "boolean" },
+        "available": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "allowMultipleFlavors": { "type": "boolean" },
+        "maxFlavors": { "type": "number" },
+        "flavorPricingRule": { "type": "string", "enum": ["highest", "average"] },
+        "sizes": { "type": "array" },
+        "addons": { "type": "array" },
+        "removableIngredients": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "slug",
+        "categoryId",
+        "description",
+        "imageUrl",
+        "basePrice",
+        "active",
+        "available",
+        "featured",
+        "allowMultipleFlavors",
+        "maxFlavors",
+        "flavorPricingRule",
+        "sizes",
+        "addons",
+        "removableIngredients",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Perfil público mínimo do usuário autenticado sem dados pessoais sensíveis.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Dados pessoais isolados (PII) do cliente: email, telefone e endereços.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "addresses": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "addresses", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registro confiável de autorização administrativa.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "manager"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "active", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Pedido completo com itens congelados, totais validados, histórico de estados e dados de entrega.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackingCode": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "trackingToken": { "type": "string", "minLength": 12, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "idempotencyKey": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "customerPhone": { "type": "string", "minLength": 8, "maxLength": 30 },
+        "deliveryMode": { "type": "string", "enum": ["delivery", "pickup"] },
+        "address": { "type": "object" },
+        "paymentMethod": { "type": "string", "enum": ["pix", "card_on_delivery", "cash"] },
+        "changeFor": { "type": "number" },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 32 },
+        "deliveryFee": { "type": "number" },
+        "total": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": [
+            "received",
+            "accepted",
+            "preparing",
+            "ready",
+            "out_for_delivery",
+            "delivered",
+            "refused",
+            "cancelled"
+          ]
+        },
+        "statusHistory": { "type": "array" },
+        "scheduledFor": { "type": "string", "maxLength": 64 },
+        "delivererId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "trackingCode",
+        "trackingToken",
+        "idempotencyKey",
+        "customerName",
+        "customerPhone",
+        "deliveryMode",
+        "paymentMethod",
+        "items",
+        "subtotal",
+        "discount",
+        "deliveryFee",
+        "total",
+        "status",
+        "statusHistory",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderTracking": {
+      "title": "OrderTracking",
+      "description": "Projeção pública sem PII para rastreamento de pedido por token seguro.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackingCode": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "deliveryMode": { "type": "string", "enum": ["delivery", "pickup"] },
+        "estimatedMinutes": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": [
+            "received",
+            "accepted",
+            "preparing",
+            "ready",
+            "out_for_delivery",
+            "delivered",
+            "refused",
+            "cancelled"
+          ]
+        },
+        "statusHistory": { "type": "array" },
+        "itemsSummary": { "type": "array" },
+        "total": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId",
+        "trackingCode",
+        "deliveryMode",
+        "estimatedMinutes",
+        "status",
+        "statusHistory",
+        "itemsSummary",
+        "total",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Cupom promocional com regras de validade, tipo e limite de uso.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "discountType": { "type": "string", "enum": ["percentage", "fixed"] },
+        "value": { "type": "number" },
+        "minOrderValue": { "type": "number" },
+        "maxUses": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "active": { "type": "boolean" },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "discountType", "value", "minOrderValue", "maxUses", "usedCount", "active", "createdAt", "updatedAt"]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Configurações comerciais, horários, taxas e personalizações persistidas da loja.",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 240 },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "pixKey": { "type": "string", "maxLength": 160 },
+        "isDemoData": { "type": "boolean" },
+        "minOrderValue": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "estimatedMinutes": { "type": "number" },
+        "isOpenOverride": { "type": "string", "enum": ["auto", "open", "closed"] },
+        "acceptPickup": { "type": "boolean" },
+        "acceptDelivery": { "type": "boolean" },
+        "paymentMethods": { "type": "array" },
+        "deliveryZones": { "type": "array" },
+        "openingHours": { "type": "array" },
+        "primaryColor": { "type": "string", "maxLength": 20 },
+        "secondaryColor": { "type": "string", "maxLength": 20 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "storeName",
+        "minOrderValue",
+        "deliveryFee",
+        "estimatedMinutes",
+        "isOpenOverride",
+        "acceptPickup",
+        "acceptDelivery",
+        "paymentMethods",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Registro imutável de auditoria administrativa.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetType": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Avaliação verificada de produto por pedido entregue.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 400 },
+        "storeReply": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "orderId", "userId", "authorName", "rating", "comment", "createdAt", "updatedAt"]
+    },
+    "OrderChatMessage": {
+      "title": "OrderChatMessage",
+      "description": "Mensagem do chat em tempo real vinculada a um pedido.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderRole": { "type": "string", "enum": ["customer", "store"] },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderRole", "senderName", "text", "createdAt"]
+    },
+    "Deliverer": {
+      "title": "Deliverer",
+      "description": "Entregador cadastrado pela pizzaria.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 8, "maxLength": 30 },
+        "vehicle": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "phone", "vehicle", "active", "createdAt", "updatedAt"]
+    },
+    "LoyaltyLedgerEntry": {
+      "title": "LoyaltyLedgerEntry",
+      "description": "Lançamento de pontos de fidelidade do cliente.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "points": { "type": "number" },
+        "type": { "type": "string", "enum": ["earn", "redeem", "adjust"] },
+        "description": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "points", "type", "description", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Categorias do cardápio (leitura pública, escrita apenas Admin)."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Produtos do cardápio (leitura pública, escrita apenas Admin)."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Perfil mínimo do usuário sem PII."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Subcoleção isolada com dados pessoais (PII) do usuário."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Registro reservado; acesso administrativo restrito exclusivamente ao proprietário autorizado."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Pedidos completos com criação validada para clientes e leitura restrita ao Admin ou dono autenticado."
+    },
+    "/orderTracking/{trackingToken}": {
+      "schema": { "$ref": "#/entities/OrderTracking" },
+      "description": "Projeção pública sem PII consultada exclusivamente por token seguro."
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Cupons de desconto da instalação."
+    },
+    "/storeSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Configurações comerciais e visuais da loja."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Logs imutáveis de ações administrativas."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Avaliações de produtos (módulo opcional)."
+    },
+    "/orderChats/{orderId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/OrderChatMessage" },
+      "description": "Mensagens de chat por pedido (módulo opcional)."
+    },
+    "/deliverers/{delivererId}": {
+      "schema": { "$ref": "#/entities/Deliverer" },
+      "description": "Cadastro de entregadores (módulo opcional)."
+    },
+    "/loyaltyLedger/{entryId}": {
+      "schema": { "$ref": "#/entities/LoyaltyLedgerEntry" },
+      "description": "Histórico de pontos de fidelidade (módulo opcional)."
+    }
+  }
+}
