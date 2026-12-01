@@ -5,7 +5,7 @@
  */
 export const ORDER_ALERT_AUDIO = {
   enabled: true,
-  file: '/audio/NOME_DA_MINHA_MUSICA.mp3',
+  file: '/audio/alarme.mp3',
   volume: 0.7,
   loop: false,
 };
