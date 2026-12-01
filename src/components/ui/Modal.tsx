@@ -7,12 +7,14 @@ export function Modal({
   open,
   onClose,
   title,
+  subtitle,
   maxWidthClass = 'max-w-2xl',
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title?: string;
+  subtitle?: string;
   maxWidthClass?: string;
   children: React.ReactNode;
 }) {
@@ -28,14 +30,14 @@ export function Modal({
   return (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
+            transition={{ duration: 0.14 }}
             onClick={onClose}
-            className="fixed inset-0 bg-zinc-950/50 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-stone-950/45"
           />
           <motion.div
             variants={modalScaleVariants}
@@ -44,15 +46,24 @@ export function Modal({
             exit="exit"
             role="dialog"
             aria-modal="true"
-            className={`relative z-10 w-full ${maxWidthClass} rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col`}
+            className={`relative z-10 w-full ${maxWidthClass} rounded-xl border border-[#E7E5E4] dark:border-stone-800 bg-white dark:bg-stone-900 shadow-lg overflow-hidden my-auto max-h-[90vh] flex flex-col`}
           >
             {title && (
-              <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200/80 dark:border-zinc-800">
-                <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{title}</h2>
+              <div className="flex items-start justify-between gap-4 px-5 sm:px-6 py-4 border-b border-[#E7E5E4] dark:border-stone-800 shrink-0">
+                <div className="min-w-0">
+                  <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100 truncate">
+                    {title}
+                  </h2>
+                  {subtitle && (
+                    <p className="text-xs text-[#78716C] dark:text-stone-400 mt-0.5 truncate">
+                      {subtitle}
+                    </p>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                  className="p-2 -mr-1.5 rounded-lg text-[#78716C] hover:text-[#292524] hover:bg-[#F3F4F6] dark:hover:bg-stone-800 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]"
                   aria-label="Fechar janela"
                 >
                   <X className="w-4 h-4" />
@@ -71,11 +82,13 @@ export function Drawer({
   open,
   onClose,
   title,
+  side = 'right',
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
+  side?: 'left' | 'right';
   children: React.ReactNode;
 }) {
   useEffect(() => {
@@ -87,34 +100,48 @@ export function Drawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  const isLeft = side === 'left';
+
   return (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex justify-end">
+        <div className={`fixed inset-0 z-50 flex ${isLeft ? 'justify-start' : 'justify-end'}`}>
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
+            transition={{ duration: 0.14 }}
             onClick={onClose}
-            className="fixed inset-0 bg-zinc-950/45 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-stone-950/45"
           />
           <motion.aside
-            variants={drawerSlideVariants}
+            variants={
+              isLeft
+                ? {
+                    initial: { x: '-100%' },
+                    animate: { x: 0, transition: { duration: 0.2, ease: [0.16, 1, 0.3, 1] } },
+                    exit: { x: '-100%', transition: { duration: 0.16, ease: [0.16, 1, 0.3, 1] } },
+                  }
+                : drawerSlideVariants
+            }
             initial="initial"
             animate="animate"
             exit="exit"
             role="dialog"
             aria-modal="true"
-            className="relative z-10 w-full max-w-md bg-white dark:bg-zinc-900 h-full flex flex-col border-l border-zinc-200 dark:border-zinc-800 shadow-2xl"
+            className={`relative z-10 w-full max-w-[280px] sm:max-w-md bg-white dark:bg-stone-900 h-full flex flex-col ${
+              isLeft ? 'border-r' : 'border-l'
+            } border-[#E7E5E4] dark:border-stone-800 shadow-lg`}
           >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200/80 dark:border-zinc-800">
-              <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{title}</h2>
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E7E5E4] dark:border-stone-800 shrink-0">
+              <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100">
+                {title}
+              </h2>
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                aria-label="Fechar gaveta"
+                className="p-2 -mr-1.5 rounded-lg text-[#78716C] hover:text-[#292524] hover:bg-[#F3F4F6] dark:hover:bg-stone-800 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]"
+                aria-label="Fechar painel"
               >
                 <X className="w-4 h-4" />
               </button>

@@ -198,6 +198,74 @@
         "updatedAt"
       ]
     },
+    "MonthlyRevenueSummary": {
+      "title": "MonthlyRevenueSummary",
+      "description": "Resumo mensal consolidado de faturamento e lucro preservado mesmo após exclusão de pedidos finalizados após 7 dias.",
+      "type": "object",
+      "properties": {
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" },
+        "totalRevenue": { "type": "number" },
+        "subtotalRevenue": { "type": "number" },
+        "totalDiscount": { "type": "number" },
+        "totalDeliveryFees": { "type": "number" },
+        "deliveredCount": { "type": "number" },
+        "cancelledCount": { "type": "number" },
+        "pixRevenue": { "type": "number" },
+        "cardRevenue": { "type": "number" },
+        "cashRevenue": { "type": "number" },
+        "pixCount": { "type": "number" },
+        "cardCount": { "type": "number" },
+        "cashCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "monthKey",
+        "totalRevenue",
+        "subtotalRevenue",
+        "totalDiscount",
+        "totalDeliveryFees",
+        "deliveredCount",
+        "cancelledCount",
+        "pixRevenue",
+        "cardRevenue",
+        "cashRevenue",
+        "pixCount",
+        "cardCount",
+        "cashCount",
+        "updatedAt"
+      ]
+    },
+    "SettledOrderRecord": {
+      "title": "SettledOrderRecord",
+      "description": "Registro imutável de pedido contabilizado no resumo mensal para garantir idempotência antes da remoção de 7 dias.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" },
+        "trackingCode": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "status": { "type": "string", "enum": ["delivered", "refused", "cancelled"] },
+        "paymentMethod": { "type": "string", "enum": ["pix", "card_on_delivery", "cash"] },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "total": { "type": "number" },
+        "orderCreatedAt": { "type": "string", "minLength": 10, "maxLength": 64 },
+        "recordedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId",
+        "monthKey",
+        "trackingCode",
+        "status",
+        "paymentMethod",
+        "subtotal",
+        "discount",
+        "deliveryFee",
+        "total",
+        "orderCreatedAt",
+        "recordedAt"
+      ]
+    },
     "Coupon": {
       "title": "Coupon",
       "description": "Cupom promocional com regras de validade, tipo e limite de uso.",
@@ -383,6 +451,14 @@
     "/loyaltyLedger/{entryId}": {
       "schema": { "$ref": "#/entities/LoyaltyLedgerEntry" },
       "description": "Histórico de pontos de fidelidade (módulo opcional)."
+    },
+    "/monthlyRevenueSummaries/{monthKey}": {
+      "schema": { "$ref": "#/entities/MonthlyRevenueSummary" },
+      "description": "Consolidado financeiro mensal preservado permanentemente para lucro do mês."
+    },
+    "/monthlyRevenueSummaries/{monthKey}/settledOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/SettledOrderRecord" },
+      "description": "Marcador imutável garantindo contabilização única antes da limpeza de 7 dias."
     }
   }
 }

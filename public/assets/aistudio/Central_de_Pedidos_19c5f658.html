@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Central de Pedidos</title>
+<style>
+:root{
+  --bg:#f3f4f6; --card:#fff; --txt:#111827; --sub:#6b7280; --line:#e5e7eb;
+  --novo:#e11d48; --aceito:#d97706; --preparo:#ea580c; --pronto:#2563eb;
+  --entrega:#7c3aed; --entregue:#16a34a; --cancel:#9ca3af;
+  box-sizing:border-box; padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--bg:#0f1115;--card:#1a1d24;--txt:#f3f4f6;--sub:#9ca3af;--line:#2a2f3a}
+}
+:root[data-theme="dark"]{--bg:#0f1115;--card:#1a1d24;--txt:#f3f4f6;--sub:#9ca3af;--line:#2a2f3a}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-tap-highlight-color:transparent}
+button{font:inherit;cursor:pointer}
+.wrap{max-width:560px;margin:0 auto;padding-bottom:90px}
+h1{font-family:Georgia,"Times New Roman",serif;font-size:1.9rem;margin:20px 16px 4px;letter-spacing:-.01em}
+.sub{margin:0 16px 14px;color:var(--sub);font-size:.95rem}
+
+/* faixa de alerta */
+.alerta{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:12px;padding:14px 16px;color:#fff;background:var(--novo);font-size:1.05rem;animation:faixa 1s ease-in-out infinite}
+.alerta[hidden]{display:none}
+.alerta strong{flex:1}
+.alerta button{background:#fff;color:var(--novo);border:0;padding:10px 16px;border-radius:999px;font-weight:800}
+.sino{font-size:1.5rem;display:inline-block;animation:balanca .8s infinite}
+
+/* ferramentas */
+.tools{display:flex;gap:8px;padding:0 16px 12px}
+.som{flex:none;padding:12px 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--txt);font-weight:600}
+.som[aria-pressed="true"]{border-color:var(--entregue);color:var(--entregue)}
+.som[aria-pressed="false"]{border-color:var(--novo);color:var(--novo)}
+.busca{flex:1;min-width:0;padding:12px 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--txt);font:inherit}
+.busca:focus-visible,button:focus-visible{outline:3px solid #60a5fa;outline-offset:2px}
+
+/* filtros */
+.filtros{display:flex;gap:8px;padding:6px 16px 12px;overflow-x:auto;scrollbar-width:none}
+.filtros::-webkit-scrollbar{display:none}
+.chip{flex:none;display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:999px;border:2px solid var(--line);background:var(--card);color:var(--sub);font-weight:600}
+.chip b{min-width:24px;padding:2px 7px;border-radius:999px;background:var(--line);color:var(--txt);font-size:.8rem;text-align:center}
+.chip.ativo{background:var(--txt);color:var(--bg);border-color:var(--txt)}
+.chip.ativo b{background:var(--bg);color:var(--txt)}
+.chip.tem-novo b{background:var(--novo);color:#fff;animation:badge 1.2s infinite}
+
+/* card */
+.lista{display:flex;flex-direction:column}
+.pedido{--cor:var(--cancel);position:relative;margin:6px 16px;padding:16px 16px 16px 24px;background:var(--card);border-radius:18px;overflow:hidden;border:2px solid transparent;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.pedido::before{content:"";position:absolute;inset:0 auto 0 0;width:9px;background:var(--cor)}
+.pedido header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.codigo{font:700 .85rem ui-monospace,Menlo,monospace;color:var(--sub);letter-spacing:.03em}
+.selo{padding:5px 12px;border-radius:999px;font-size:.82rem;font-weight:800;background:color-mix(in srgb,var(--cor) 16%,var(--card));color:var(--cor)}
+.cliente{margin:10px 0 4px;font-size:1.3rem;line-height:1.2}
+.meta{margin:0;color:var(--sub);font-size:.95rem}
+.meta b{color:var(--txt)}
+.itens{margin:12px 0 0;padding:10px 12px;border-radius:12px;background:var(--bg);font-size:.95rem;line-height:1.5;list-style:none}
+.itens li b{display:inline-block;min-width:26px}
+.rodape{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}
+.total{font-size:1.45rem;font-variant-numeric:tabular-nums}
+.botoes{display:flex;gap:8px;flex:1;justify-content:flex-end}
+.acao{flex:1;max-width:240px;padding:16px 14px;border:0;border-radius:14px;font-size:1.05rem;font-weight:800;color:#fff;background:var(--cor);box-shadow:0 4px 0 color-mix(in srgb,var(--cor) 68%,#000)}
+.acao:active{transform:translateY(3px);box-shadow:0 1px 0 color-mix(in srgb,var(--cor) 68%,#000)}
+.recusar{padding:16px 14px;border-radius:14px;border:2px solid var(--line);background:transparent;color:var(--sub);font-weight:700}
+
+.pedido[data-status="novo"]{--cor:var(--novo)}
+.pedido[data-status="aceito"]{--cor:var(--aceito)}
+.pedido[data-status="preparo"]{--cor:var(--preparo)}
+.pedido[data-status="pronto"]{--cor:var(--pronto)}
+.pedido[data-status="entrega"]{--cor:var(--entrega)}
+.pedido[data-status="entregue"]{--cor:var(--entregue)}
+.pedido.fim{opacity:.6}
+.pedido.fim .itens,.pedido.fim .botoes{display:none}
+
+/* NOVO: impossível ignorar */
+.pedido[data-status="novo"]{border-color:var(--novo);animation:brilho 1.2s ease-in-out infinite}
+.pedido[data-status="novo"] .selo{background:var(--novo);color:#fff}
+.pedido[data-status="novo"] .acao{animation:tremer 2.2s infinite}
+.pedido.atrasado{background:var(--novo);color:#fff;animation:brilho .7s ease-in-out infinite}
+.pedido.atrasado .meta,.pedido.atrasado .meta b,.pedido.atrasado .codigo{color:#fff}
+.pedido.atrasado .itens{background:rgba(0,0,0,.22)}
+.pedido.atrasado .selo{background:#fff;color:var(--novo)}
+.pedido.atrasado .acao{background:#fff;color:var(--novo);box-shadow:0 4px 0 rgba(0,0,0,.3)}
+.pedido.atrasado .recusar{color:#fff;border-color:rgba(255,255,255,.5)}
+.pedido.atrasado::before{background:#fff}
+.vazio{margin:30px 16px;text-align:center;color:var(--sub)}
+
+/* barra de teste */
+.teste{position:fixed;left:0;right:0;bottom:0;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));background:var(--card);border-top:1px solid var(--line);display:flex;gap:8px;justify-content:center;z-index:40}
+.teste button{padding:12px 18px;border-radius:12px;border:0;background:var(--txt);color:var(--bg);font-weight:700}
+.teste button.sec{background:transparent;color:var(--sub);border:1.5px solid var(--line)}
+
+@keyframes brilho{0%,100%{box-shadow:0 0 0 0 rgba(225,29,72,.6)}50%{box-shadow:0 0 0 14px rgba(225,29,72,0)}}
+@keyframes faixa{50%{background:#9f1239}}
+@keyframes badge{50%{transform:scale(1.25)}}
+@keyframes balanca{0%,100%{transform:rotate(0)}25%{transform:rotate(18deg)}75%{transform:rotate(-18deg)}}
+@keyframes tremer{0%,90%,100%{transform:translateX(0)}93%{transform:translateX(-4px)}96%{transform:translateX(4px)}}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="alerta" id="alerta" hidden>
+    <span class="sino">🔔</span>
+    <strong id="alertaTxt"></strong>
+    <button id="verNovos">Ver agora</button>
+  </div>
+  <h1>Central de Pedidos</h1>
+  <p class="sub">Fila em tempo real. Pedido novo toca e pisca até alguém responder.</p>
+  <div class="tools">
+    <button class="som" id="som" aria-pressed="false">🔇 Som desligado</button>
+    <input class="busca" id="busca" type="search" placeholder="Buscar código ou cliente…" aria-label="Buscar">
+  </div>
+  <div class="filtros" id="filtros" role="tablist"></div>
+  <div class="lista" id="lista"></div>
+</div>
+<div class="teste">
+  <button id="simular">+ Simular pedido novo</button>
+  <button class="sec" id="limpar">Reiniciar</button>
+</div>
+
+<script>
+const FLUXO=["novo","aceito","preparo","pronto","entrega","entregue"];
+const ROTULO={novo:"Novo",aceito:"Aceito",preparo:"Preparação",pronto:"Pronto",entrega:"Em entrega",entregue:"Entregue",cancelado:"Cancelado",recusado:"Recusado"};
+const ACAO={novo:"Aceitar pedido",aceito:"Iniciar preparo",preparo:"Marcar pronto",pronto:"Saiu para entrega",entrega:"Concluir entrega"};
+const LIMITE_ATRASO=90; // segundos (use 180 em produção)
+const NOMES=["Marina Costa","Luis Santos","Felix Lopes da Silva","Ana Beatriz","Carlos Eduardo","Júlia Ramos","Pedro Alves"];
+const PIZZAS=[["Calabresa grande",59.9],["Portuguesa grande",64.9],["Margherita média",49.9],["Frango c/ catupiry grande",62.9],["Quatro queijos grande",67.9]];
+const EXTRAS=[["Coca-Cola 2L",14],["Borda recheada",12],["Guaraná 1L",9]];
+
+let pedidos=[],filtro="todos",busca="",somOn=false,audio=null,timerSom=null;
+const $=s=>document.querySelector(s);
+const money=v=>"R$ "+v.toFixed(2).replace(".",",");
+const rnd=a=>a[Math.floor(Math.random()*a.length)];
+const idade=p=>Math.floor((Date.now()-p.criado)/1000);
+function fmtIdade(s){return s<60?s+" s":Math.floor(s/60)+" min "+String(s%60).padStart(2,"0")+" s"}
+
+function gerar(status="novo",segAtras=0){
+  const itens=[];const p=rnd(PIZZAS);itens.push({q:1,n:p[0],v:p[1]});
+  if(Math.random()>.4){const e=rnd(EXTRAS);itens.push({q:1,n:e[0],v:e[1]})}
+  const cod="PY-"+Math.random().toString(36).slice(2,8).toUpperCase();
+  return {id:cod,cliente:rnd(NOMES),modo:Math.random()>.25?"Entrega":"Retirada",status,itens,
+    total:itens.reduce((s,i)=>s+i.q*i.v,0)+(Math.random()>.5?6:0),criado:Date.now()-segAtras*1000};
+}
+function inicio(){
+  pedidos=[gerar("entregue",1800),gerar("cancelado",1500)];
+  pedidos[0].status="entregue";pedidos[1].status="cancelado";
+  pedidos.push(gerar("novo",5));
+  render();
+}
+
+function novos(){return pedidos.filter(p=>p.status==="novo")}
+function visiveis(){
+  let l=pedidos.slice();
+  if(filtro!=="todos")l=l.filter(p=>p.status===filtro);
+  if(busca)l=l.filter(p=>(p.id+" "+p.cliente).toLowerCase().includes(busca));
+  const peso=s=>s==="novo"?0:FLUXO.includes(s)&&s!=="entregue"?1:2;
+  return l.sort((a,b)=>peso(a.status)-peso(b.status)||(peso(a.status)===2?b.criado-a.criado:a.criado-b.criado));
+}
+
+function renderFiltros(){
+  const cont=s=>pedidos.filter(p=>p.status===s).length;
+  const defs=[["todos","Todos",pedidos.length],["novo","Novos",cont("novo")],["aceito","Aceitos",cont("aceito")],["preparo","Preparação",cont("preparo")],["pronto","Prontos",cont("pronto")],["entrega","Entrega",cont("entrega")],["entregue","Entregues",cont("entregue")]];
+  $("#filtros").innerHTML=defs.map(([k,t,n])=>`<button class="chip ${filtro===k?"ativo":""} ${k==="novo"&&n?"tem-novo":""}" data-f="${k}">${t} <b>${n}</b></button>`).join("");
+}
+function cardHTML(p){
+  const fim=["entregue","cancelado","recusado"].includes(p.status);
+  const atras=p.status==="novo"&&idade(p)>=LIMITE_ATRASO;
+  return `<article class="pedido ${fim?"fim":""} ${atras?"atrasado":""}" data-status="${p.status}" data-id="${p.id}">
+    <header><span class="codigo">${p.id}</span><span class="selo">${atras?"Atrasado":ROTULO[p.status]}</span></header>
+    <h3 class="cliente">${p.cliente}</h3>
+    <p class="meta">${p.modo==="Entrega"?"🛵":"🏪"} ${p.modo} · há <b data-t>${fmtIdade(idade(p))}</b></p>
+    <ul class="itens">${p.itens.map(i=>`<li><b>${i.q}×</b> ${i.n}</li>`).join("")}</ul>
+    <div class="rodape"><strong class="total">${money(p.total)}</strong>
+      <div class="botoes">${p.status==="novo"?`<button class="recusar" data-r="${p.id}">Recusar</button>`:""}
+      ${ACAO[p.status]?`<button class="acao" data-a="${p.id}">${ACAO[p.status]}</button>`:""}</div></div>
+  </article>`;
+}
+function render(){
+  renderFiltros();
+  const l=visiveis();
+  $("#lista").innerHTML=l.length?l.map(cardHTML).join(""):`<p class="vazio">Nenhum pedido aqui.<br>Use “Simular pedido novo” para testar.</p>`;
+  const n=novos().length;
+  $("#alerta").hidden=!n;
+  $("#alertaTxt").textContent=n===1?"1 pedido novo esperando!":n+" pedidos novos esperando!";
+  document.title=(n?"("+n+") ":"")+"Central de Pedidos";
+  gerirSom();
+}
+
+/* som em loop enquanto houver pedido novo */
+function beep(){
+  if(!audio)return;
+  [0,.22].forEach(d=>{const o=audio.createOscillator(),g=audio.createGain();
+    o.type="square";o.frequency.value=d?988:784;g.gain.value=.12;
+    o.connect(g);g.connect(audio.destination);o.start(audio.currentTime+d);o.stop(audio.currentTime+d+.16)});
+  if(navigator.vibrate)navigator.vibrate([200,100,200]);
+}
+function gerirSom(){
+  const precisa=somOn&&novos().length>0;
+  if(precisa&&!timerSom){beep();timerSom=setInterval(beep,2500)}
+  if(!precisa&&timerSom){clearInterval(timerSom);timerSom=null}
+}
+$("#som").onclick=()=>{
+  somOn=!somOn;
+  if(somOn&&!audio)audio=new (window.AudioContext||window.webkitAudioContext)();
+  if(somOn&&audio.state==="suspended")audio.resume();
+  const b=$("#som");b.setAttribute("aria-pressed",somOn);
+  b.textContent=somOn?"🔊 Som ligado":"🔇 Som desligado";
+  gerirSom();
+};
+
+/* eventos */
+document.addEventListener("click",e=>{
+  const t=e.target.closest("button");if(!t)return;
+  if(t.dataset.f){filtro=t.dataset.f;render();return}
+  if(t.dataset.a){const p=pedidos.find(x=>x.id===t.dataset.a);
+    p.status=FLUXO[FLUXO.indexOf(p.status)+1];if(p.status==="entregue"&&p.modo==="Retirada")p.status="entregue";render();return}
+  if(t.dataset.r){if(confirm("Recusar este pedido?")){pedidos.find(x=>x.id===t.dataset.r).status="recusado";render()}return}
+});
+$("#verNovos").onclick=()=>{filtro="novo";render();window.scrollTo({top:0,behavior:"smooth"})};
+$("#busca").oninput=e=>{busca=e.target.value.trim().toLowerCase();render()};
+$("#simular").onclick=()=>{pedidos.push(gerar("novo",0));render()};
+$("#limpar").onclick=()=>{filtro="todos";inicio()};
+
+/* relógio: atualiza tempos e marca atrasados sem recriar tudo */
+setInterval(()=>{
+  document.querySelectorAll(".pedido").forEach(el=>{
+    const p=pedidos.find(x=>x.id===el.dataset.id);if(!p)return;
+    const t=el.querySelector("[data-t]");if(t)t.textContent=fmtIdade(idade(p));
+    if(p.status==="novo"&&idade(p)>=LIMITE_ATRASO&&!el.classList.contains("atrasado"))render();
+  });
+},1000);
+
+inicio();
+</script>
+</body>
+</html>

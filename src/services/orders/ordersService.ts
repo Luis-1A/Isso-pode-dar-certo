@@ -7,6 +7,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   where,
   writeBatch,
@@ -22,6 +23,7 @@ import type {
   CartItem,
   Coupon,
   DeliveryMode,
+  MonthlyRevenueSummary,
   Order,
   OrderStatus,
   OrderTrackingPublic,
@@ -36,12 +38,22 @@ import {
   canTransitionOrderStatus,
   isStoreCurrentlyOpen,
 } from '../../utils/pricing';
+import {
+  ACTIVE_ORDER_STATUSES,
+  FINISHED_ORDER_STATUSES,
+  applyOrderToMonthlySummary,
+  getOrderFinishedAtMs,
+  isFinishedOrderExpired,
+  isOrderFinished,
+  toMonthKey,
+} from '../../utils/orderRetention';
 import { integrationsConfig } from '../../config/checkout';
 import { businessConfig } from '../../config/business';
 import { SEED_PRODUCTS } from '../seed/initialCatalog';
 import { couponsService } from '../coupons/couponsService';
 
 const RECENT_ORDERS_STORAGE_KEY = 'pizza_suas_recent_orders';
+let activeSyncPromise: Promise<{ settledCount: number; purgedCount: number }> | null = null;
 
 export interface LocalRecentOrder {
   orderId: string;
@@ -112,6 +124,25 @@ function mapOrderDoc(id: string, data: Record<string, unknown>): Order {
     delivererId: typeof data.delivererId === 'string' ? data.delivererId : undefined,
     notes: typeof data.notes === 'string' ? data.notes : undefined,
     createdAt: normalizeTimestamp(data.createdAt),
+    updatedAt: normalizeTimestamp(data.updatedAt),
+  };
+}
+
+function mapMonthlySummaryDoc(id: string, data: Record<string, unknown>): MonthlyRevenueSummary {
+  return {
+    monthKey: String(data.monthKey ?? id),
+    totalRevenue: Number(data.totalRevenue ?? 0),
+    subtotalRevenue: Number(data.subtotalRevenue ?? 0),
+    totalDiscount: Number(data.totalDiscount ?? 0),
+    totalDeliveryFees: Number(data.totalDeliveryFees ?? 0),
+    deliveredCount: Number(data.deliveredCount ?? 0),
+    cancelledCount: Number(data.cancelledCount ?? 0),
+    pixRevenue: Number(data.pixRevenue ?? 0),
+    cardRevenue: Number(data.cardRevenue ?? 0),
+    cashRevenue: Number(data.cashRevenue ?? 0),
+    pixCount: Number(data.pixCount ?? 0),
+    cardCount: Number(data.cardCount ?? 0),
+    cashCount: Number(data.cashCount ?? 0),
     updatedAt: normalizeTimestamp(data.updatedAt),
   };
 }
@@ -512,7 +543,7 @@ export const ordersService = {
     );
   },
 
-  subscribeAdminOrders(onData: (orders: Order[]) => void, maxRows = 60): Unsubscribe {
+  subscribeAdminOrders(onData: (orders: Order[]) => void, maxRows = 100): Unsubscribe {
     const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(maxRows));
     return onSnapshot(
       q,
@@ -520,6 +551,59 @@ export const ordersService = {
         onData(snap.docs.map((d) => mapOrderDoc(d.id, d.data())));
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'orders')
+    );
+  },
+
+  subscribeActiveAdminOrders(onData: (orders: Order[]) => void, maxRows = 120): Unsubscribe {
+    const q = query(
+      collection(db, 'orders'),
+      where('status', 'in', ACTIVE_ORDER_STATUSES),
+      limit(maxRows)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapOrderDoc(d.id, d.data()))
+          .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+        onData(list);
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'orders')
+    );
+  },
+
+  subscribeFinishedAdminOrders(onData: (orders: Order[]) => void, maxRows = 150): Unsubscribe {
+    const q = query(
+      collection(db, 'orders'),
+      where('status', 'in', FINISHED_ORDER_STATUSES),
+      limit(maxRows)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const now = Date.now();
+        const list = snap.docs
+          .map((d) => mapOrderDoc(d.id, d.data()))
+          .filter((o) => !isFinishedOrderExpired(o, now))
+          .sort((a, b) => getOrderFinishedAtMs(b) - getOrderFinishedAtMs(a));
+        onData(list);
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'orders')
+    );
+  },
+
+  subscribeMonthlySummaries(onData: (summaries: MonthlyRevenueSummary[]) => void, maxMonths = 24): Unsubscribe {
+    const q = query(
+      collection(db, 'monthlyRevenueSummaries'),
+      orderBy('monthKey', 'desc'),
+      limit(maxMonths)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        onData(snap.docs.map((d) => mapMonthlySummaryDoc(d.id, d.data())));
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'monthlyRevenueSummaries')
     );
   },
 
@@ -615,9 +699,146 @@ export const ordersService = {
       });
 
       await batch.commit();
+
+      if (isOrderFinished(nextStatus)) {
+        const finalizedOrder: Order = {
+          ...order,
+          status: nextStatus,
+          statusHistory: nextHistory,
+          updatedAt: nowIso,
+        };
+        await this.recordOrderInMonthlySummary(finalizedOrder);
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `orders/${order.id}`);
     }
+  },
+
+  async recordOrderInMonthlySummary(order: Order): Promise<boolean> {
+    if (!isOrderFinished(order.status)) return false;
+
+    const monthKey = toMonthKey(order.createdAt);
+    const summaryRef = doc(db, 'monthlyRevenueSummaries', monthKey);
+    const settledRef = doc(db, 'monthlyRevenueSummaries', monthKey, 'settledOrders', order.id);
+
+    try {
+      let didSettle = false;
+      await runTransaction(db, async (tx) => {
+        const [settledSnap, summarySnap] = await Promise.all([
+          tx.get(settledRef),
+          tx.get(summaryRef),
+        ]);
+        if (settledSnap.exists()) {
+          return;
+        }
+
+        const currentSummary = summarySnap.exists()
+          ? mapMonthlySummaryDoc(monthKey, summarySnap.data())
+          : null;
+        const nextSummary = applyOrderToMonthlySummary(currentSummary, order, monthKey);
+        const { updatedAt: _omitUpdatedAt, ...numericFields } = nextSummary;
+
+        if (summarySnap.exists()) {
+          const { monthKey: _omitMonthKey, ...updateFields } = numericFields;
+          tx.update(summaryRef, {
+            ...updateFields,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(summaryRef, {
+            ...numericFields,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        tx.set(settledRef, {
+          orderId: order.id,
+          monthKey,
+          trackingCode: order.trackingCode,
+          status: order.status,
+          paymentMethod: order.paymentMethod,
+          subtotal: Number(order.subtotal ?? 0),
+          discount: Number(order.discount ?? 0),
+          deliveryFee: Number(order.deliveryFee ?? 0),
+          total: Number(order.total ?? 0),
+          orderCreatedAt: order.createdAt,
+          recordedAt: serverTimestamp(),
+        });
+        didSettle = true;
+      });
+      return didSettle;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `monthlyRevenueSummaries/${monthKey}`);
+    }
+  },
+
+  async syncAndPurgeFinishedOrders(
+    actorUid: string
+  ): Promise<{ settledCount: number; purgedCount: number }> {
+    if (activeSyncPromise) return activeSyncPromise;
+
+    activeSyncPromise = (async () => {
+      let settledCount = 0;
+      let purgedCount = 0;
+
+      const snap = await getDocs(
+        query(
+          collection(db, 'orders'),
+          where('status', 'in', FINISHED_ORDER_STATUSES),
+          limit(200)
+        )
+      );
+
+      const now = Date.now();
+      for (const docSnap of snap.docs) {
+        const order = mapOrderDoc(docSnap.id, docSnap.data());
+        const settledNow = await this.recordOrderInMonthlySummary(order);
+        if (settledNow) settledCount += 1;
+
+        if (!isFinishedOrderExpired(order, now)) {
+          continue;
+        }
+
+        const monthKey = toMonthKey(order.createdAt);
+        const settledRef = doc(db, 'monthlyRevenueSummaries', monthKey, 'settledOrders', order.id);
+        const settledCheck = await getDoc(settledRef);
+        if (!settledCheck.exists()) {
+          continue;
+        }
+
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'orders', order.id));
+
+        if (order.trackingToken) {
+          const trackingRef = doc(db, 'orderTracking', order.trackingToken);
+          const trackingSnap = await getDoc(trackingRef);
+          if (
+            trackingSnap.exists() &&
+            isOrderFinished(String(trackingSnap.data().status ?? '') as OrderStatus)
+          ) {
+            batch.delete(trackingRef);
+          }
+        }
+
+        batch.set(doc(db, 'auditLogs', createId('log')), {
+          actorUid,
+          action: 'order.retention.purge',
+          targetType: 'order',
+          targetId: order.id,
+          summary: `Pedido finalizado ${order.trackingCode} apagado após 7 dias (valores preservados em ${monthKey})`,
+          createdAt: serverTimestamp(),
+        });
+
+        await batch.commit();
+        purgedCount += 1;
+      }
+
+      return { settledCount, purgedCount };
+    })().finally(() => {
+      activeSyncPromise = null;
+    });
+
+    return activeSyncPromise;
   },
 
   async cancelOrderByCustomer(order: Order, userId: string, reason = 'Cancelado pelo cliente'): Promise<void> {

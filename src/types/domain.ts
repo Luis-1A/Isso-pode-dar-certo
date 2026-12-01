@@ -167,6 +167,23 @@ export interface OrderTrackingPublic {
   updatedAt: string;
 }
 
+export interface MonthlyRevenueSummary {
+  monthKey: string;
+  totalRevenue: number;
+  subtotalRevenue: number;
+  totalDiscount: number;
+  totalDeliveryFees: number;
+  deliveredCount: number;
+  cancelledCount: number;
+  pixRevenue: number;
+  cardRevenue: number;
+  cashRevenue: number;
+  pixCount: number;
+  cardCount: number;
+  cashCount: number;
+  updatedAt?: string;
+}
+
 export interface Coupon {
   id: string;
   code: string;

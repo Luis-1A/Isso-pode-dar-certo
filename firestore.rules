@@ -37,6 +37,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidMonthKey(monthKey) {
+      return monthKey is string && monthKey.size() == 7 && monthKey.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -307,6 +311,60 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidMonthlyRevenueSummary(data, monthKey) {
+      return data.keys().hasAll([
+          'monthKey', 'totalRevenue', 'subtotalRevenue', 'totalDiscount',
+          'totalDeliveryFees', 'deliveredCount', 'cancelledCount',
+          'pixRevenue', 'cardRevenue', 'cashRevenue',
+          'pixCount', 'cardCount', 'cashCount', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'monthKey', 'totalRevenue', 'subtotalRevenue', 'totalDiscount',
+          'totalDeliveryFees', 'deliveredCount', 'cancelledCount',
+          'pixRevenue', 'cardRevenue', 'cashRevenue',
+          'pixCount', 'cardCount', 'cashCount', 'updatedAt'
+        ]) &&
+        data.monthKey == monthKey &&
+        isValidMonthKey(data.monthKey) &&
+        data.totalRevenue is number && data.totalRevenue >= 0 && data.totalRevenue <= 10000000 &&
+        data.subtotalRevenue is number && data.subtotalRevenue >= 0 && data.subtotalRevenue <= 10000000 &&
+        data.totalDiscount is number && data.totalDiscount >= 0 && data.totalDiscount <= 10000000 &&
+        data.totalDeliveryFees is number && data.totalDeliveryFees >= 0 && data.totalDeliveryFees <= 10000000 &&
+        data.deliveredCount is number && data.deliveredCount >= 0 && data.deliveredCount <= 1000000 &&
+        data.cancelledCount is number && data.cancelledCount >= 0 && data.cancelledCount <= 1000000 &&
+        data.pixRevenue is number && data.pixRevenue >= 0 && data.pixRevenue <= 10000000 &&
+        data.cardRevenue is number && data.cardRevenue >= 0 && data.cardRevenue <= 10000000 &&
+        data.cashRevenue is number && data.cashRevenue >= 0 && data.cashRevenue <= 10000000 &&
+        data.pixCount is number && data.pixCount >= 0 && data.pixCount <= 1000000 &&
+        data.cardCount is number && data.cardCount >= 0 && data.cardCount <= 1000000 &&
+        data.cashCount is number && data.cashCount >= 0 && data.cashCount <= 1000000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSettledOrderRecord(data, monthKey, orderId) {
+      return data.keys().hasAll([
+          'orderId', 'monthKey', 'trackingCode', 'status', 'paymentMethod',
+          'subtotal', 'discount', 'deliveryFee', 'total', 'orderCreatedAt', 'recordedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'monthKey', 'trackingCode', 'status', 'paymentMethod',
+          'subtotal', 'discount', 'deliveryFee', 'total', 'orderCreatedAt', 'recordedAt'
+        ]) &&
+        data.orderId == orderId &&
+        isValidId(data.orderId) &&
+        data.monthKey == monthKey &&
+        isValidMonthKey(data.monthKey) &&
+        data.trackingCode is string && data.trackingCode.size() >= 4 && data.trackingCode.size() <= 24 && data.trackingCode.matches('^[A-Z0-9\\-]+$') &&
+        isTerminalOrderStatus(data.status) &&
+        data.paymentMethod in ['pix', 'card_on_delivery', 'cash'] &&
+        data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 50000 &&
+        data.discount is number && data.discount >= 0 && data.discount <= 50000 &&
+        data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 1000 &&
+        data.total is number && data.total >= 0 && data.total <= 50000 &&
+        data.orderCreatedAt is string && data.orderCreatedAt.size() >= 10 && data.orderCreatedAt.size() <= 64 &&
+        data.recordedAt is timestamp;
+    }
+
     // =========================================================================
     // COLLECTIONS
     // =========================================================================
@@ -410,7 +468,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusHistory', 'updatedAt'])
           )
         );
-      allow delete: if false;
+      allow delete: if isAdmin() && isValidId(orderId) && isTerminalOrderStatus(existing().status);
     }
 
     match /orderTracking/{trackingToken} {
@@ -441,7 +499,7 @@ service cloud.firestore {
             incoming().status == 'cancelled'
           )
         );
-      allow delete: if false;
+      allow delete: if isAdmin() && isValidId(trackingToken) && isTerminalOrderStatus(existing().status);
     }
 
     match /coupons/{couponId} {
@@ -553,6 +611,35 @@ service cloud.firestore {
       allow create: if isAdmin() && isValidId(entryId) && isValidLoyaltyEntry(incoming()) &&
         incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    match /monthlyRevenueSummaries/{monthKey} {
+      allow get: if isAdmin() && isValidMonthKey(monthKey);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidMonthKey(monthKey) &&
+        isValidMonthlyRevenueSummary(incoming(), monthKey) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidMonthKey(monthKey) &&
+        isValidMonthlyRevenueSummary(incoming(), monthKey) &&
+        incoming().monthKey == existing().monthKey &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'totalRevenue', 'subtotalRevenue', 'totalDiscount', 'totalDeliveryFees',
+          'deliveredCount', 'cancelledCount',
+          'pixRevenue', 'cardRevenue', 'cashRevenue',
+          'pixCount', 'cardCount', 'cashCount', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /settledOrders/{orderId} {
+        allow get: if isAdmin() && isValidMonthKey(monthKey) && isValidId(orderId);
+        allow list: if isAdmin() && isValidMonthKey(monthKey);
+        allow create: if isAdmin() && isValidMonthKey(monthKey) && isValidId(orderId) &&
+          isValidSettledOrderRecord(incoming(), monthKey, orderId) &&
+          incoming().recordedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/monthlyRevenueSummaries/$(monthKey));
+        allow update, delete: if false;
+      }
     }
   }
 }
