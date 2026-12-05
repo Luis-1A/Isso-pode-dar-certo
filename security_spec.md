@@ -8,6 +8,9 @@
 4. **Bloqueio de Auto-Promoção e Claims Falsas**: Usuários comuns não podem criar ou alterar registros em `admins/{uid}`, nem injetar `role` em `users/{userId}`.
 5. **Estados Terminais Protegidos**: Pedidos em estado terminal (`delivered`, `refused`, `cancelled`) não podem ser alterados por clientes; apenas `isAdmin()` pode corrigir estados excepcionais.
 6. **Master Gate em Subcoleções**: Mensagens em `orderChats/{orderId}/messages/{messageId}` consultam `orders/{orderId}` via `get()` para garantir que o remetente é dono do pedido ou administrador.
+7. **Isolamento de Rascunhos e Versões**: Documentos em `siteDrafts/{draftId}` e `siteVersions/{versionId}` são restritos exclusivamente ao proprietário autenticado (`isAdmin()`). Visitantes só podem ler `storeSettings/public`.
+8. **Imutabilidade de Histórico e Auditoria**: `siteVersions` e `auditLogs` não permitem `update` nem `delete` por clientes, garantindo trilha confiável e recuperação segura.
+9. **Limites Comerciais e Paleta Segura**: `storeSettings` valida limites numéricos (`deliveryFee <= 150`, `minOrderValue <= 500`, `estimatedMinutes` entre 5 e 180), temas permitidos e formato hexadecimal de cores, bloqueando injeção de scripts ou valores fora de faixa.
 
 ## 2. Payloads Adversariais ("Dirty Dozen")
 
@@ -22,4 +25,4 @@
 9. **Terminal State Mutation by Customer**: Cliente tentando atualizar pedido já `delivered` para `cancelled` → `PERMISSION_DENIED`.
 10. **Admin Self-Escalation**: Usuário comum tentando escrever em `admins/{uid}` → `PERMISSION_DENIED`.
 11. **Unverified Email Spoof**: Token com email do proprietário mas `email_verified: false` tentando acessar painel admin → `PERMISSION_DENIED`.
-12. **Audit Log Tampering**: Tentativa de `update` ou `delete` em `auditLogs/{logId}` → `PERMISSION_DENIED`.
+12. **Audit Log & Site Version Tampering**: Tentativa de `update` ou `delete` em `auditLogs/{logId}` ou `siteVersions/{versionId}`, ou escrita de visitante em `siteDrafts/main` / `storeSettings/public` → `PERMISSION_DENIED`.

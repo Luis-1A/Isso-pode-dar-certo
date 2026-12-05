@@ -46,8 +46,45 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.print-only-slip {
+  display: none;
+}
+
 @media print {
   .no-print {
     display: none !important;
+  }
+
+  body.printing-slip * {
+    visibility: hidden;
+  }
+
+  body.printing-slip .print-only-slip,
+  body.printing-slip .print-only-slip * {
+    visibility: visible !important;
+  }
+
+  body.printing-slip .print-only-slip {
+    display: block !important;
+    position: absolute;
+    left: 0;
+    top: 0;
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    font-family: 'Courier New', Courier, monospace !important;
+  }
+
+  body.printing-slip .print-slip-58mm {
+    width: 58mm !important;
+    padding: 3mm !important;
+    font-size: 11px !important;
+    line-height: 1.3 !important;
+  }
+
+  body.printing-slip .print-slip-80mm {
+    width: 80mm !important;
+    padding: 4mm !important;
+    font-size: 12px !important;
+    line-height: 1.35 !important;
   }
 }

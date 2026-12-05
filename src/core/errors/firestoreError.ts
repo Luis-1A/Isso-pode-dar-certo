@@ -52,3 +52,22 @@ export function handleFirestoreError(
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
+
+export function formatFirestoreErrorMessage(err: unknown): string | undefined {
+  if (!err) return undefined;
+  const raw = err instanceof Error ? err.message : String(err);
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as { error?: string; operationType?: string; path?: string };
+    if (parsed && typeof parsed.error === 'string') {
+      if (parsed.error.toLowerCase().includes('missing or insufficient permissions')) {
+        return 'Permissão insuficiente no banco de dados. Verifique se você está conectado com a conta de proprietário ou gerente verificada.';
+      }
+      return parsed.error;
+    }
+  } catch {
+    // Keep raw message when not JSON
+  }
+  return raw;
+}
+

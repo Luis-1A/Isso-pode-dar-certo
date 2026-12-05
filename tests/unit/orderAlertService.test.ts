@@ -103,12 +103,13 @@ describe('orderAlertService — permissão na entrada, loop contínuo e desativa
     expect(orderAlertService.getState().isPlaying).toBe(false);
     expect(orderAlertService.getState().pendingReceivedCount).toBe(1);
 
-    // Após clicar em "Ativar alarme", inicia em loop porque há pedido pendente
+    // Após clicar em "Ativar alarme", inicia em loop imediatamente (síncrono no clique)
     const granted = await orderAlertService.grantSessionPermission();
     expect(granted).toBe(true);
     expect(orderAlertService.getState().sessionPermissionGranted).toBe(true);
     expect(orderAlertService.getState().isPlaying).toBe(true);
     expect(mockAudioInstances[0].loop).toBe(true);
+    expect(mockAudioInstances[0].muted).toBe(false);
   });
 
   it('fica silencioso com 0 pedidos recebidos e dispara loop contínuo quando chega novo pedido', async () => {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isSafeAssetUrl } from './siteCustomization';
 
 // Limites sincronizados com firebase-blueprint.json e firestore.rules
 export const FIELD_LIMITS = {
@@ -47,8 +48,14 @@ export const productInputSchema = z.object({
   slug: z.string().trim().min(2).max(90).regex(FIELD_LIMITS.SLUG_REGEX),
   categoryId: z.string().trim().min(1).max(FIELD_LIMITS.ID_MAX).regex(FIELD_LIMITS.ID_REGEX),
   description: z.string().trim().min(4).max(400),
-  imageUrl: z.string().trim().min(1).max(500),
+  imageUrl: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .refine((v) => isSafeAssetUrl(v, false), 'URL de imagem inválida'),
   basePrice: z.number().min(0).max(10000),
+  displayOrder: z.number().int().min(0).max(10000).optional(),
   active: z.boolean(),
   available: z.boolean(),
   featured: z.boolean(),

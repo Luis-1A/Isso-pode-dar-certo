@@ -1,0 +1,35 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isVerifiedAdmin() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'luisfernandosantossilva1940@gmail.com';
+    }
+
+    function isValidUploadFile(fileName) {
+      return fileName is string &&
+        fileName.size() >= 3 &&
+        fileName.size() <= 120 &&
+        fileName.matches('^[a-zA-Z0-9._\\-]+$') &&
+        request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 2 * 1024 * 1024 &&
+        request.resource.contentType.matches('^image/(png|jpeg|webp)$');
+    }
+
+    match /site-assets/{fileName} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin() && isValidUploadFile(fileName);
+    }
+
+    match /products/{fileName} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin() && isValidUploadFile(fileName);
+    }
+  }
+}

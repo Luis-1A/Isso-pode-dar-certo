@@ -25,6 +25,7 @@
         "description": { "type": "string", "minLength": 4, "maxLength": 400 },
         "imageUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
         "basePrice": { "type": "number" },
+        "displayOrder": { "type": "number" },
         "active": { "type": "boolean" },
         "available": { "type": "boolean" },
         "featured": { "type": "boolean" },
@@ -85,20 +86,23 @@
     },
     "AdminRecord": {
       "title": "AdminRecord",
-      "description": "Registro confiável de autorização administrativa.",
+      "description": "Registro confiável de autorização e cargo da equipe.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "format": "email", "maxLength": 160 },
-        "role": { "type": "string", "enum": ["admin", "manager"] },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["owner", "manager", "kitchen", "attendant", "cashier", "admin"] },
+        "permissions": { "type": "array" },
         "active": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "role", "active", "createdAt"]
     },
     "Order": {
       "title": "Order",
-      "description": "Pedido completo com itens congelados, totais validados, histórico de estados e dados de entrega.",
+      "description": "Pedido completo com itens congelados, descontos, agendamento, pagamento e histórico.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -110,10 +114,19 @@
         "deliveryMode": { "type": "string", "enum": ["delivery", "pickup"] },
         "address": { "type": "object" },
         "paymentMethod": { "type": "string", "enum": ["pix", "card_on_delivery", "cash"] },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "refunded"] },
+        "paymentConfirmedAt": { "type": "string", "maxLength": 64 },
+        "paymentConfirmedBy": { "type": "string", "maxLength": 128 },
         "changeFor": { "type": "number" },
         "items": { "type": "array" },
         "subtotal": { "type": "number" },
         "discount": { "type": "number" },
+        "comboDiscount": { "type": "number" },
+        "promoDiscount": { "type": "number" },
+        "loyaltyDiscount": { "type": "number" },
+        "loyaltyPointsUsed": { "type": "number" },
+        "appliedPromotionIds": { "type": "array" },
+        "appliedComboIds": { "type": "array" },
         "couponCode": { "type": "string", "maxLength": 32 },
         "deliveryFee": { "type": "number" },
         "total": { "type": "number" },
@@ -132,7 +145,10 @@
         },
         "statusHistory": { "type": "array" },
         "scheduledFor": { "type": "string", "maxLength": 64 },
+        "isScheduled": { "type": "boolean" },
         "delivererId": { "type": "string", "maxLength": 128 },
+        "printedAt": { "type": "string", "maxLength": 64 },
+        "stockDeducted": { "type": "boolean" },
         "notes": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -182,6 +198,7 @@
         "statusHistory": { "type": "array" },
         "itemsSummary": { "type": "array" },
         "total": { "type": "number" },
+        "scheduledFor": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -200,7 +217,7 @@
     },
     "MonthlyRevenueSummary": {
       "title": "MonthlyRevenueSummary",
-      "description": "Resumo mensal consolidado de faturamento e lucro preservado mesmo após exclusão de pedidos finalizados após 7 dias.",
+      "description": "Resumo mensal consolidado preservado permanentemente.",
       "type": "object",
       "properties": {
         "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" },
@@ -237,7 +254,7 @@
     },
     "SettledOrderRecord": {
       "title": "SettledOrderRecord",
-      "description": "Registro imutável de pedido contabilizado no resumo mensal para garantir idempotência antes da remoção de 7 dias.",
+      "description": "Marcador imutável de pedido contabilizado no resumo mensal.",
       "type": "object",
       "properties": {
         "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -284,9 +301,233 @@
       },
       "required": ["code", "discountType", "value", "minOrderValue", "maxUses", "usedCount", "active", "createdAt", "updatedAt"]
     },
+    "Combo": {
+      "title": "Combo",
+      "description": "Combo promocional unindo produtos do cardápio com preço fechado.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "items": { "type": "array" },
+        "regularPrice": { "type": "number" },
+        "promoPrice": { "type": "number" },
+        "active": { "type": "boolean" },
+        "startsAt": { "type": "string", "maxLength": 64 },
+        "endsAt": { "type": "string", "maxLength": 64 },
+        "maxUses": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "items", "regularPrice", "promoPrice", "active", "maxUses", "usedCount", "createdAt", "updatedAt"]
+    },
+    "Promotion": {
+      "title": "Promotion",
+      "description": "Campanha promocional automática por valor, produto, categoria ou horário.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "type": { "type": "string", "enum": ["percentage", "fixed", "product", "category"] },
+        "value": { "type": "number" },
+        "targetProductIds": { "type": "array" },
+        "targetCategoryIds": { "type": "array" },
+        "minOrderValue": { "type": "number" },
+        "stackable": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "startsAt": { "type": "string", "maxLength": 64 },
+        "endsAt": { "type": "string", "maxLength": 64 },
+        "daysOfWeek": { "type": "array" },
+        "maxUses": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "type", "value", "targetProductIds", "targetCategoryIds", "minOrderValue", "stackable", "active", "daysOfWeek", "maxUses", "usedCount", "createdAt", "updatedAt"]
+    },
+    "Ingredient": {
+      "title": "Ingredient",
+      "description": "Insumo/ingrediente controlado no estoque.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "unit": { "type": "string", "enum": ["g", "kg", "ml", "l", "un"] },
+        "quantityAvailable": { "type": "number" },
+        "minStock": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "unit", "quantityAvailable", "minStock", "unitCost", "supplier", "status", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Histórico imutável de entradas, baixas e ajustes de estoque.",
+      "type": "object",
+      "properties": {
+        "ingredientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ingredientName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["entry", "manual_exit", "adjustment", "loss", "waste", "order_deduction", "order_reversal"] },
+        "quantityDelta": { "type": "number" },
+        "previousQuantity": { "type": "number" },
+        "newQuantity": { "type": "number" },
+        "unit": { "type": "string", "enum": ["g", "kg", "ml", "l", "un"] },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ingredientId", "ingredientName", "type", "quantityDelta", "previousQuantity", "newQuantity", "unit", "reason", "actorUid", "createdAt"]
+    },
+    "ProductRecipe": {
+      "title": "ProductRecipe",
+      "description": "Ficha técnica associando produtos do cardápio a ingredientes do estoque.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "productName", "items", "updatedAt"]
+    },
+    "StockOrderMarker": {
+      "title": "StockOrderMarker",
+      "description": "Marcador de idempotência impedindo baixa dupla ou estorno duplicado de estoque por pedido.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deducted": { "type": "boolean" },
+        "reversed": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "deducted", "reversed", "updatedAt"]
+    },
+    "CashSession": {
+      "title": "CashSession",
+      "description": "Sessão de abertura e fechamento do caixa operacional.",
+      "type": "object",
+      "properties": {
+        "registerName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "openedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "openedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "openingBalance": { "type": "number" },
+        "closedByUid": { "type": "string", "maxLength": 128 },
+        "closedByName": { "type": "string", "maxLength": 100 },
+        "countedCash": { "type": "number" },
+        "expectedCash": { "type": "number" },
+        "difference": { "type": "number" },
+        "confirmedSalesTotal": { "type": "number" },
+        "pendingOrdersTotal": { "type": "number" },
+        "cashSalesConfirmed": { "type": "number" },
+        "pixSalesConfirmed": { "type": "number" },
+        "cardSalesConfirmed": { "type": "number" },
+        "extraEntriesTotal": { "type": "number" },
+        "withdrawalsTotal": { "type": "number" },
+        "expensesTotal": { "type": "number" },
+        "refundsTotal": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "openedAt": { "type": "string", "format": "date-time" },
+        "closedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["registerName", "status", "openedByUid", "openedByName", "openingBalance", "openedAt", "updatedAt"]
+    },
+    "CashMovement": {
+      "title": "CashMovement",
+      "description": "Movimentação financeira imutável associada a uma sessão de caixa.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["sale", "entry", "exit", "withdrawal", "reinforcement", "refund"] },
+        "paymentMethod": { "type": "string", "enum": ["pix", "card_on_delivery", "cash"] },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "confirmed": { "type": "boolean" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "type", "paymentMethod", "amount", "category", "description", "confirmed", "actorUid", "actorName", "createdAt"]
+    },
+    "LoyaltyAccount": {
+      "title": "LoyaltyAccount",
+      "description": "Saldo consolidado de pontos de fidelidade do cliente.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pointsBalance": { "type": "number" },
+        "totalEarned": { "type": "number" },
+        "totalRedeemed": { "type": "number" },
+        "lastOrderId": { "type": "string", "maxLength": 128 },
+        "lastRedeemPoints": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "pointsBalance", "totalEarned", "totalRedeemed", "updatedAt"]
+    },
+    "LoyaltySettings": {
+      "title": "LoyaltySettings",
+      "description": "Regras e catálogo de recompensas do programa de fidelidade.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "pointsPerReal": { "type": "number" },
+        "minRedeemPoints": { "type": "number" },
+        "pointValueInReais": { "type": "number" },
+        "expirationDays": { "type": "number" },
+        "rewards": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "pointsPerReal", "minRedeemPoints", "pointValueInReais", "expirationDays", "rewards", "updatedAt"]
+    },
+    "PrintJob": {
+      "title": "PrintJob",
+      "description": "Registro idempotente de impressão térmica/comanda.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackingCode": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "template": { "type": "string", "enum": ["customer", "kitchen", "cashier"] },
+        "kind": { "type": "string", "enum": ["auto", "manual"] },
+        "copies": { "type": "number" },
+        "paperWidth": { "type": "string", "enum": ["58mm", "80mm"] },
+        "status": { "type": "string", "enum": ["printed", "failed", "queued"] },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "errorMessage": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "trackingCode", "template", "kind", "copies", "paperWidth", "status", "actorUid", "createdAt"]
+    },
+    "AdminNotification": {
+      "title": "AdminNotification",
+      "description": "Notificação operacional deduplicada por eventKey.",
+      "type": "object",
+      "properties": {
+        "eventKey": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_:\\-]+$" },
+        "category": { "type": "string", "enum": ["new_order", "order_waiting", "order_late", "low_stock", "payment_pending", "scheduled_upcoming", "print_error"] },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "link": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "readByUid": { "type": "string", "maxLength": 128 },
+        "readAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventKey", "category", "severity", "title", "message", "link", "read", "createdAt"]
+    },
     "StoreSettings": {
       "title": "StoreSettings",
-      "description": "Configurações comerciais, horários, taxas e personalizações persistidas da loja.",
+      "description": "Configurações comerciais, identidade visual, módulos e operação publicadas da loja.",
       "type": "object",
       "properties": {
         "storeName": { "type": "string", "minLength": 2, "maxLength": 100 },
@@ -294,7 +535,13 @@
         "phone": { "type": "string", "maxLength": 40 },
         "whatsapp": { "type": "string", "maxLength": 40 },
         "address": { "type": "string", "maxLength": 240 },
+        "locationNote": { "type": "string", "maxLength": 200 },
+        "contactEmail": { "type": "string", "maxLength": 160 },
+        "instagramHandle": { "type": "string", "maxLength": 80 },
         "logoUrl": { "type": "string", "maxLength": 500 },
+        "faviconUrl": { "type": "string", "maxLength": 500 },
+        "heroImageUrl": { "type": "string", "maxLength": 500 },
+        "storyImageUrl": { "type": "string", "maxLength": 500 },
         "pixKey": { "type": "string", "maxLength": 160 },
         "isDemoData": { "type": "boolean" },
         "minOrderValue": { "type": "number" },
@@ -303,11 +550,24 @@
         "isOpenOverride": { "type": "string", "enum": ["auto", "open", "closed"] },
         "acceptPickup": { "type": "boolean" },
         "acceptDelivery": { "type": "boolean" },
+        "pickupInstructions": { "type": "string", "maxLength": 200 },
+        "serviceMessage": { "type": "string", "maxLength": 180 },
+        "operatingNotice": { "type": "string", "maxLength": 180 },
         "paymentMethods": { "type": "array" },
         "deliveryZones": { "type": "array" },
         "openingHours": { "type": "array" },
-        "primaryColor": { "type": "string", "maxLength": 20 },
-        "secondaryColor": { "type": "string", "maxLength": 20 },
+        "primaryColor": { "type": "string", "maxLength": 20, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "secondaryColor": { "type": "string", "maxLength": 20, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "themeId": { "type": "string", "enum": ["forno_classico", "bistro_noturno", "trattoria_oliva", "carmim_napolitano"] },
+        "cardStyle": { "type": "string", "enum": ["vertical", "horizontal"] },
+        "heroLayout": { "type": "string", "enum": ["split", "centered"] },
+        "homePage": { "type": "object" },
+        "featureFlags": { "type": "object" },
+        "schedulingConfig": { "type": "object" },
+        "printingConfig": { "type": "object" },
+        "inventoryConfig": { "type": "object" },
+        "publishedVersion": { "type": "number" },
+        "publishedAt": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -322,16 +582,50 @@
         "updatedAt"
       ]
     },
+    "SiteDraft": {
+      "title": "SiteDraft",
+      "description": "Rascunho não publicado de personalização do site.",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "baseVersion": { "type": "number" },
+        "settings": { "type": "object" },
+        "changeNote": { "type": "string", "maxLength": 200 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedByEmail": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["status", "baseVersion", "settings", "updatedByUid", "updatedByEmail", "updatedAt"]
+    },
+    "SiteVersion": {
+      "title": "SiteVersion",
+      "description": "Snapshot imutável de versão publicada da personalização.",
+      "type": "object",
+      "properties": {
+        "versionNumber": { "type": "number" },
+        "label": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "publishedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "publishedByEmail": { "type": "string", "maxLength": 160 },
+        "restoredFromVersionId": { "type": "string", "maxLength": 128 },
+        "snapshot": { "type": "object" },
+        "publishedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["versionNumber", "label", "publishedByUid", "publishedByEmail", "snapshot", "publishedAt"]
+    },
     "AuditLog": {
       "title": "AuditLog",
       "description": "Registro imutável de auditoria administrativa.",
       "type": "object",
       "properties": {
         "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 160 },
         "action": { "type": "string", "minLength": 2, "maxLength": 80 },
         "targetType": { "type": "string", "minLength": 2, "maxLength": 40 },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "summary": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "previousValue": { "type": "string", "maxLength": 400 },
+        "newValue": { "type": "string", "maxLength": 400 },
+        "outcome": { "type": "string", "enum": ["success", "rejected", "error"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "action", "targetType", "targetId", "summary", "createdAt"]
@@ -382,13 +676,13 @@
     },
     "LoyaltyLedgerEntry": {
       "title": "LoyaltyLedgerEntry",
-      "description": "Lançamento de pontos de fidelidade do cliente.",
+      "description": "Lançamento imutável de pontos de fidelidade do cliente.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "orderId": { "type": "string", "maxLength": 128 },
         "points": { "type": "number" },
-        "type": { "type": "string", "enum": ["earn", "redeem", "adjust"] },
+        "type": { "type": "string", "enum": ["earn", "redeem", "adjust", "reverse"] },
         "description": { "type": "string", "minLength": 2, "maxLength": 160 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -398,11 +692,11 @@
   "firestore": {
     "/categories/{categoryId}": {
       "schema": { "$ref": "#/entities/Category" },
-      "description": "Categorias do cardápio (leitura pública, escrita apenas Admin)."
+      "description": "Categorias do cardápio."
     },
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
-      "description": "Produtos do cardápio (leitura pública, escrita apenas Admin)."
+      "description": "Produtos do cardápio."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserPublic" },
@@ -414,23 +708,83 @@
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Registro reservado; acesso administrativo restrito exclusivamente ao proprietário autorizado."
+      "description": "Cargos e permissões dos funcionários e proprietário."
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Pedidos completos com criação validada para clientes e leitura restrita ao Admin ou dono autenticado."
+      "description": "Pedidos completos."
     },
     "/orderTracking/{trackingToken}": {
       "schema": { "$ref": "#/entities/OrderTracking" },
-      "description": "Projeção pública sem PII consultada exclusivamente por token seguro."
+      "description": "Projeção pública sem PII por token seguro."
     },
     "/coupons/{couponId}": {
       "schema": { "$ref": "#/entities/Coupon" },
-      "description": "Cupons de desconto da instalação."
+      "description": "Cupons de desconto."
+    },
+    "/combos/{comboId}": {
+      "schema": { "$ref": "#/entities/Combo" },
+      "description": "Combos promocionais."
+    },
+    "/promotions/{promotionId}": {
+      "schema": { "$ref": "#/entities/Promotion" },
+      "description": "Promoções automáticas."
+    },
+    "/ingredients/{ingredientId}": {
+      "schema": { "$ref": "#/entities/Ingredient" },
+      "description": "Ingredientes de estoque."
+    },
+    "/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Movimentações imutáveis de estoque."
+    },
+    "/productRecipes/{productId}": {
+      "schema": { "$ref": "#/entities/ProductRecipe" },
+      "description": "Receitas por produto para baixa automática de estoque."
+    },
+    "/stockOrderMarkers/{orderId}": {
+      "schema": { "$ref": "#/entities/StockOrderMarker" },
+      "description": "Idempotência de baixa/estorno de estoque por pedido."
+    },
+    "/cashSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/CashSession" },
+      "description": "Sessões de abertura e fechamento de caixa."
+    },
+    "/cashMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/CashMovement" },
+      "description": "Movimentações financeiras imutáveis do caixa."
+    },
+    "/loyaltyAccounts/{userId}": {
+      "schema": { "$ref": "#/entities/LoyaltyAccount" },
+      "description": "Saldo de pontos do cliente."
+    },
+    "/loyaltySettings/{docId}": {
+      "schema": { "$ref": "#/entities/LoyaltySettings" },
+      "description": "Regras e recompensas do programa de fidelidade."
+    },
+    "/loyaltyLedger/{entryId}": {
+      "schema": { "$ref": "#/entities/LoyaltyLedgerEntry" },
+      "description": "Histórico imutável de pontos de fidelidade."
+    },
+    "/printJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/PrintJob" },
+      "description": "Fila e histórico idempotente de impressões."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AdminNotification" },
+      "description": "Notificações operacionais da equipe."
     },
     "/storeSettings/{settingId}": {
       "schema": { "$ref": "#/entities/StoreSettings" },
-      "description": "Configurações comerciais e visuais da loja."
+      "description": "Configurações comerciais e visuais publicadas da loja."
+    },
+    "/siteDrafts/{draftId}": {
+      "schema": { "$ref": "#/entities/SiteDraft" },
+      "description": "Rascunhos não publicados da personalização."
+    },
+    "/siteVersions/{versionId}": {
+      "schema": { "$ref": "#/entities/SiteVersion" },
+      "description": "Histórico imutável de versões publicadas."
     },
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
@@ -438,23 +792,19 @@
     },
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/Review" },
-      "description": "Avaliações de produtos (módulo opcional)."
+      "description": "Avaliações de produtos."
     },
     "/orderChats/{orderId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/OrderChatMessage" },
-      "description": "Mensagens de chat por pedido (módulo opcional)."
+      "description": "Mensagens de chat por pedido."
     },
     "/deliverers/{delivererId}": {
       "schema": { "$ref": "#/entities/Deliverer" },
-      "description": "Cadastro de entregadores (módulo opcional)."
-    },
-    "/loyaltyLedger/{entryId}": {
-      "schema": { "$ref": "#/entities/LoyaltyLedgerEntry" },
-      "description": "Histórico de pontos de fidelidade (módulo opcional)."
+      "description": "Cadastro de entregadores."
     },
     "/monthlyRevenueSummaries/{monthKey}": {
       "schema": { "$ref": "#/entities/MonthlyRevenueSummary" },
-      "description": "Consolidado financeiro mensal preservado permanentemente para lucro do mês."
+      "description": "Consolidado financeiro mensal preservado permanentemente."
     },
     "/monthlyRevenueSummaries/{monthKey}/settledOrders/{orderId}": {
       "schema": { "$ref": "#/entities/SettledOrderRecord" },

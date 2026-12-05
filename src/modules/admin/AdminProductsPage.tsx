@@ -1,11 +1,23 @@
-import React, { useMemo, useState } from 'react';
-import { Copy, Edit2, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  Edit2,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { useStore } from '../../app/providers/StoreProvider';
 import { useToast } from '../../app/providers/ToastProvider';
 import { productsService } from '../../services/products/productsService';
+import { storageService } from '../../services/storage/storageService';
 import { createId, formatCurrency, slugify } from '../../utils/formatters';
 import { productInputSchema } from '../../schemas/domain';
-import type { FlavorPricingRule, Product } from '../../types/domain';
+import type { Category, FlavorPricingRule, Product } from '../../types/domain';
 import { Card, Badge } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
@@ -54,13 +66,38 @@ export function AdminProductsPage() {
   const { categories, products } = useStore();
   const { showToast } = useToast();
 
-  const [editing, setEditing] = useState<{ product: Product; isNew: boolean } | null>(null);
+  const [editing, setEditingState] = useState<{ product: Product; isNew: boolean } | null>(null);
+  const [removableText, setRemovableText] = useState('');
+  const setEditing = (
+    next:
+      | { product: Product; isNew: boolean }
+      | null
+      | ((
+          prev: { product: Product; isNew: boolean } | null
+        ) => { product: Product; isNew: boolean } | null)
+  ) => {
+    if (typeof next === 'function') {
+      setEditingState(next);
+      return;
+    }
+    setEditingState(next);
+    if (next) {
+      setRemovableText(next.product.removableIngredients.join(', '));
+    } else {
+      setRemovableText('');
+    }
+  };
   const [deletingProduct, setDeletingProduct] = useState<Product | null>(null);
   const [saving, setSaving] = useState(false);
   const [seedingDemo, setSeedingDemo] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [showCategoriesManager, setShowCategoriesManager] = useState(false);
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const [editingCategoryName, setEditingCategoryName] = useState('');
   const [newCatName, setNewCatName] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const categoryNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -82,10 +119,14 @@ export function AdminProductsPage() {
 
   const handleSaveProduct = async () => {
     if (!editing) return;
-    const p = {
+    const p: Product = {
       ...editing.product,
       slug: editing.product.slug || slugify(editing.product.name),
       basePrice: editing.product.sizes[0]?.price ?? editing.product.basePrice,
+      removableIngredients: removableText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
     };
 
     const parsed = productInputSchema.safeParse(p);
@@ -168,6 +209,63 @@ export function AdminProductsPage() {
     showToast({ tone: 'success', title: `Categoria "${name}" criada` });
   };
 
+  const handleMoveCategory = async (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= categories.length) return;
+    const ordered = [...categories];
+    const [moved] = ordered.splice(idx, 1);
+    ordered.splice(target, 0, moved);
+    await productsService.reorderCategories(ordered);
+  };
+
+  const handleToggleCategory = async (cat: Category) => {
+    await productsService.updateCategory({ ...cat, active: !cat.active });
+  };
+
+  const handleSaveCategoryRename = async (cat: Category) => {
+    const name = editingCategoryName.trim();
+    if (name.length < 2) return;
+    await productsService.updateCategory({
+      ...cat,
+      name,
+      slug: slugify(name),
+    });
+    setEditingCategoryId(null);
+    showToast({ tone: 'success', title: 'Categoria atualizada' });
+  };
+
+  const canReorderProducts = !searchTerm.trim() && categoryFilter === 'all';
+
+  const handleMoveProduct = async (idx: number, dir: -1 | 1) => {
+    if (!canReorderProducts) return;
+    const target = idx + dir;
+    if (target < 0 || target >= products.length) return;
+    const ordered = [...products];
+    const [moved] = ordered.splice(idx, 1);
+    ordered.splice(target, 0, moved);
+    await productsService.reorderProducts(ordered);
+  };
+
+  const handleUploadProductImage = async (file: File) => {
+    if (!editing) return;
+    setUploadingImage(true);
+    try {
+      const url = await storageService.uploadAdminImage(file, 'products');
+      setEditing((prev) =>
+        prev ? { ...prev, product: { ...prev.product, imageUrl: url } } : null
+      );
+      showToast({ tone: 'success', title: 'Foto do produto enviada' });
+    } catch (err) {
+      showToast({
+        tone: 'error',
+        title: 'Não foi possível enviar a foto',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
   const formatPriceRange = (prod: Product) => {
     if (!prod.sizes.length) return formatCurrency(prod.basePrice);
     const prices = prod.sizes.map((s) => s.price);
@@ -238,30 +336,109 @@ export function AdminProductsPage() {
           </div>
         </div>
 
-        <div className="pt-3 border-t border-[#E7E5E4] dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#78716C]">
-            <span className="font-semibold text-[#292524] dark:text-stone-200 mr-1">
-              Categorias ({categories.length}):
-            </span>
-            {categories.map((c, idx) => (
-              <span key={c.id}>
-                {c.name}
-                {idx < categories.length - 1 ? ' · ' : ''}
+        <div className="pt-3 border-t border-[#E7E5E4] dark:border-stone-800 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#78716C]">
+              <span className="font-semibold text-[#292524] dark:text-stone-200">
+                Categorias ({categories.length})
               </span>
-            ))}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setShowCategoriesManager((v) => !v)}
+              >
+                {showCategoriesManager ? 'Ocultar ordem' : 'Organizar categorias'}
+              </Button>
+            </div>
+            <form onSubmit={(e) => void handleCreateCategory(e)} className="flex gap-2">
+              <input
+                value={newCatName}
+                onChange={(e) => setNewCatName(e.target.value)}
+                placeholder="Nova categoria..."
+                aria-label="Nome da nova categoria"
+                className="min-h-9 rounded-lg border border-[#E7E5E4] dark:border-stone-700 bg-white dark:bg-stone-900 px-3 py-1.5 text-xs text-[#292524] dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[#F97316]/25 focus:border-[#F97316]"
+              />
+              <Button type="submit" size="sm" variant="outline">
+                Adicionar
+              </Button>
+            </form>
           </div>
-          <form onSubmit={(e) => void handleCreateCategory(e)} className="flex gap-2">
-            <input
-              value={newCatName}
-              onChange={(e) => setNewCatName(e.target.value)}
-              placeholder="Nova categoria..."
-              aria-label="Nome da nova categoria"
-              className="min-h-9 rounded-lg border border-[#E7E5E4] dark:border-stone-700 bg-white dark:bg-stone-900 px-3 py-1.5 text-xs text-[#292524] dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[#F97316]/25 focus:border-[#F97316]"
-            />
-            <Button type="submit" size="sm" variant="outline">
-              Adicionar
-            </Button>
-          </form>
+
+          {showCategoriesManager && (
+            <div className="divide-y divide-[#E7E5E4] dark:divide-stone-800 rounded-lg border border-[#E7E5E4] dark:border-stone-800 bg-[#F7F8FA]/60 dark:bg-stone-950/40">
+              {categories.map((cat, idx) => (
+                <div
+                  key={cat.id}
+                  className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  {editingCategoryId === cat.id ? (
+                    <div className="flex items-center gap-2 flex-1 min-w-[180px]">
+                      <input
+                        value={editingCategoryName}
+                        onChange={(e) => setEditingCategoryName(e.target.value)}
+                        className="flex-1 min-h-8 rounded-md border border-[#E7E5E4] dark:border-stone-700 bg-white dark:bg-stone-900 px-2.5 text-xs"
+                      />
+                      <Button size="sm" onClick={() => void handleSaveCategoryRename(cat)}>
+                        Salvar
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setEditingCategoryId(null)}>
+                        Cancelar
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-tabular text-[#78716C]">{idx + 1}.</span>
+                      <span className="font-medium text-[#292524] dark:text-stone-100">
+                        {cat.name}
+                      </span>
+                      <Badge tone={cat.active ? 'success' : 'neutral'}>
+                        {cat.active ? 'Visível' : 'Oculta'}
+                      </Badge>
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setEditingCategoryId(cat.id);
+                        setEditingCategoryName(cat.name);
+                      }}
+                    >
+                      Renomear
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleToggleCategory(cat)}
+                    >
+                      {cat.active ? 'Ocultar' : 'Exibir'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={idx === 0}
+                      onClick={() => void handleMoveCategory(idx, -1)}
+                      aria-label={`Subir ${cat.name}`}
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={idx === categories.length - 1}
+                      onClick={() => void handleMoveCategory(idx, 1)}
+                      aria-label={`Descer ${cat.name}`}
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </Card>
 
@@ -293,7 +470,7 @@ export function AdminProductsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7E5E4] dark:divide-stone-800">
-                {filteredProducts.map((prod) => (
+                {filteredProducts.map((prod, idx) => (
                   <tr
                     key={prod.id}
                     className="hover:bg-[#F7F8FA] dark:hover:bg-stone-800/40 transition-colors"
@@ -328,7 +505,29 @@ export function AdminProductsPage() {
                       </Badge>
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
+                      <div className="inline-flex items-center justify-end gap-1">
+                        {canReorderProducts && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={idx === 0}
+                              onClick={() => void handleMoveProduct(idx, -1)}
+                              aria-label={`Mover ${prod.name} para cima`}
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={idx === filteredProducts.length - 1}
+                              onClick={() => void handleMoveProduct(idx, 1)}
+                              aria-label={`Mover ${prod.name} para baixo`}
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </Button>
+                          </>
+                        )}
                         <Button
                           size="sm"
                           variant="outline"
@@ -486,9 +685,50 @@ export function AdminProductsPage() {
 
               {/* B. Imagem e apresentação */}
               <section className="space-y-4">
-                <h3 className="text-xs font-semibold text-[#78716C] pb-2 border-b border-[#E7E5E4] dark:border-stone-800">
-                  B. Imagem e apresentação
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E7E5E4] dark:border-stone-800">
+                  <h3 className="text-xs font-semibold text-[#78716C]">
+                    B. Imagem e apresentação
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) void handleUploadProductImage(file);
+                        e.target.value = '';
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      loading={uploadingImage}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      Enviar foto
+                    </Button>
+                    {editing.product.imageUrl !== '/images/pizza.png' && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          setEditing({
+                            ...editing,
+                            product: { ...editing.product, imageUrl: '/images/pizza.png' },
+                          })
+                        }
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Padrão
+                      </Button>
+                    )}
+                  </div>
+                </div>
                 <div className="flex flex-col sm:flex-row items-start gap-4">
                   <img
                     src={editing.product.imageUrl || '/images/pizza.png'}
@@ -498,7 +738,7 @@ export function AdminProductsPage() {
                   />
                   <div className="flex-1 w-full grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <Input
-                      label="URL da imagem"
+                      label="URL da imagem (/images/... ou https://)"
                       value={editing.product.imageUrl}
                       onChange={(e) =>
                         setEditing({
@@ -613,6 +853,119 @@ export function AdminProductsPage() {
                 </div>
               </section>
 
+              {/* Adicionais e bordas */}
+              <section className="space-y-4">
+                <div className="flex items-center justify-between pb-2 border-b border-[#E7E5E4] dark:border-stone-800">
+                  <h3 className="text-xs font-semibold text-[#78716C]">
+                    Adicionais e bordas ({editing.product.addons.length})
+                  </h3>
+                  {editing.product.addons.length < 30 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        setEditing({
+                          ...editing,
+                          product: {
+                            ...editing.product,
+                            addons: [
+                              ...editing.product.addons,
+                              {
+                                id: createId('addon'),
+                                name: 'Novo adicional',
+                                price: 6.0,
+                                maxQty: 1,
+                              },
+                            ],
+                          },
+                        })
+                      }
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Adicionar extra
+                    </Button>
+                  )}
+                </div>
+
+                {editing.product.addons.length === 0 ? (
+                  <p className="text-xs text-[#78716C]">
+                    Nenhum adicional cadastrado para este item.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {editing.product.addons.map((addon, idx) => (
+                      <div
+                        key={addon.id}
+                        className="rounded-lg border border-[#E7E5E4] dark:border-stone-800 p-3 grid grid-cols-1 sm:grid-cols-[1fr_110px_100px_auto] gap-2.5 items-end bg-[#F7F8FA] dark:bg-stone-950/50"
+                      >
+                        <Input
+                          label="Nome do adicional"
+                          value={addon.name}
+                          onChange={(e) => {
+                            const nextAddons = [...editing.product.addons];
+                            nextAddons[idx] = { ...addon, name: e.target.value };
+                            setEditing({
+                              ...editing,
+                              product: { ...editing.product, addons: nextAddons },
+                            });
+                          }}
+                        />
+                        <Input
+                          label="Preço (R$)"
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          value={addon.price}
+                          onChange={(e) => {
+                            const nextAddons = [...editing.product.addons];
+                            nextAddons[idx] = { ...addon, price: Number(e.target.value) };
+                            setEditing({
+                              ...editing,
+                              product: { ...editing.product, addons: nextAddons },
+                            });
+                          }}
+                        />
+                        <Input
+                          label="Máx. unid."
+                          type="number"
+                          min={1}
+                          max={10}
+                          value={addon.maxQty}
+                          onChange={(e) => {
+                            const nextAddons = [...editing.product.addons];
+                            nextAddons[idx] = {
+                              ...addon,
+                              maxQty: Math.max(1, Math.min(10, Number(e.target.value) || 1)),
+                            };
+                            setEditing({
+                              ...editing,
+                              product: { ...editing.product, addons: nextAddons },
+                            });
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setEditing({
+                              ...editing,
+                              product: {
+                                ...editing.product,
+                                addons: editing.product.addons.filter((_, i) => i !== idx),
+                              },
+                            })
+                          }
+                          aria-label={`Remover adicional ${addon.name}`}
+                        >
+                          <Trash2 className="w-4 h-4 text-[#DC2626]" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
               {/* E. Ingredientes e descrição */}
               <section className="space-y-4">
                 <h3 className="text-xs font-semibold text-[#78716C] pb-2 border-b border-[#E7E5E4] dark:border-stone-800">
@@ -631,19 +984,8 @@ export function AdminProductsPage() {
                 />
                 <Input
                   label="Ingredientes que o cliente pode remover (separados por vírgula)"
-                  value={editing.product.removableIngredients.join(', ')}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      product: {
-                        ...editing.product,
-                        removableIngredients: e.target.value
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      },
-                    })
-                  }
+                  value={removableText}
+                  onChange={(e) => setRemovableText(e.target.value)}
                   placeholder="Ex: Cebola roxa, Orégano, Azeitona"
                 />
               </section>

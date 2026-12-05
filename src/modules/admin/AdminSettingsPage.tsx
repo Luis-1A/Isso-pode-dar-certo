@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bell, Lock, Plus, Save, Sparkles, Square, Trash2, Volume2 } from 'lucide-react';
 import { AUTHORIZED_ADMIN_EMAIL, useAuth } from '../../app/providers/AuthProvider';
 import { useStore } from '../../app/providers/StoreProvider';
 import { useToast } from '../../app/providers/ToastProvider';
+import { formatFirestoreErrorMessage } from '../../core/errors/firestoreError';
 import { settingsService } from '../../services/settings/settingsService';
 import {
   orderAlertService,
@@ -10,6 +11,13 @@ import {
 } from '../../services/notifications/orderAlertService';
 import { ORDER_ALERT_AUDIO } from '../../config/TOC';
 import { businessConfig } from '../../config/business';
+import {
+  APPROVED_PRIMARY_COLORS,
+  APPROVED_SECONDARY_COLORS,
+  DEFAULT_INVENTORY_CONFIG,
+  DEFAULT_PRINTING_CONFIG,
+  DEFAULT_SCHEDULING_CONFIG,
+} from '../../config/siteCustomization';
 import { MODULE_CATALOG } from '../../core/modules/registry';
 import type { FeaturesConfig } from '../../config/features';
 import type { DeliveryZone, StoreSettings } from '../../types/domain';
@@ -25,7 +33,12 @@ export function AdminSettingsPage() {
   const { settings, features, moduleDiagnostics, setLocalFeaturePreview } = useStore();
   const { showToast } = useToast();
 
-  const [form, setForm] = useState<StoreSettings>(settings);
+  const [form, setFormState] = useState<StoreSettings>(settings);
+  const dirtyRef = useRef(false);
+  const setForm: React.Dispatch<React.SetStateAction<StoreSettings>> = (updater) => {
+    dirtyRef.current = true;
+    setFormState(updater);
+  };
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<SettingsTab>('identidade');
   const [alertState, setAlertState] = useState<OrderAlertState>(() =>
@@ -33,7 +46,9 @@ export function AdminSettingsPage() {
   );
 
   useEffect(() => {
-    setForm(settings);
+    if (!dirtyRef.current) {
+      setFormState(settings);
+    }
   }, [settings]);
 
   useEffect(() => {
@@ -46,17 +61,34 @@ export function AdminSettingsPage() {
     if (!user) return;
     setSaving(true);
     try {
-      await settingsService.saveStoreSettings(form, user.uid);
+      const nextToSave: StoreSettings = {
+        ...form,
+        featureFlags: { ...features, ...(form.featureFlags ?? {}) },
+      };
+      await settingsService.saveStoreSettings(nextToSave, user.uid);
+      dirtyRef.current = false;
       showToast({ tone: 'success', title: 'Configurações salvas no Firestore' });
     } catch (err) {
       showToast({
         tone: 'error',
         title: 'Erro ao salvar configurações',
-        description: err instanceof Error ? err.message : undefined,
+        description: formatFirestoreErrorMessage(err),
       });
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleToggleFeatureFlag = (flagKey: keyof FeaturesConfig, checked: boolean) => {
+    setLocalFeaturePreview(flagKey, checked);
+    setForm((prev) => ({
+      ...prev,
+      featureFlags: {
+        ...features,
+        ...(prev.featureFlags ?? {}),
+        [flagKey]: checked,
+      },
+    }));
   };
 
   const handleApplyPizzaSuasPreset = () => {
@@ -76,27 +108,30 @@ export function AdminSettingsPage() {
     const nextZone: DeliveryZone = {
       id: `zone-${Date.now()}`,
       neighborhood: '',
-      fee: form.deliveryFee,
-      estimatedMinutes: form.estimatedMinutes,
+      fee: Number.isFinite(form.deliveryFee) ? form.deliveryFee : 0,
+      estimatedMinutes: Number.isFinite(form.estimatedMinutes) ? form.estimatedMinutes : 40,
       active: true,
     };
-    setForm({
-      ...form,
-      deliveryZones: [...form.deliveryZones, nextZone],
-    });
+    setForm((prev) => ({
+      ...prev,
+      deliveryZones: [...prev.deliveryZones, nextZone],
+    }));
   };
 
   const handleUpdateDeliveryZone = (idx: number, patch: Partial<DeliveryZone>) => {
-    const next = [...form.deliveryZones];
-    next[idx] = { ...next[idx], ...patch };
-    setForm({ ...form, deliveryZones: next });
+    setForm((prev) => ({
+      ...prev,
+      deliveryZones: prev.deliveryZones.map((item, i) =>
+        i === idx ? { ...item, ...patch } : item
+      ),
+    }));
   };
 
   const handleRemoveDeliveryZone = (idx: number) => {
-    setForm({
-      ...form,
-      deliveryZones: form.deliveryZones.filter((_, i) => i !== idx),
-    });
+    setForm((prev) => ({
+      ...prev,
+      deliveryZones: prev.deliveryZones.filter((_, i) => i !== idx),
+    }));
   };
 
   const handleTestAudio = async () => {
@@ -112,6 +147,10 @@ export function AdminSettingsPage() {
       });
     }
   };
+
+  const sched = form.schedulingConfig ?? DEFAULT_SCHEDULING_CONFIG;
+  const printCfg = form.printingConfig ?? DEFAULT_PRINTING_CONFIG;
+  const invCfg = form.inventoryConfig ?? DEFAULT_INVENTORY_CONFIG;
 
   return (
     <div className="space-y-6 pb-8">
@@ -141,7 +180,7 @@ export function AdminSettingsPage() {
       <Tabs
         items={[
           { id: 'identidade', label: 'Identidade e contato' },
-          { id: 'operacao', label: 'Entrega e horários' },
+          { id: 'operacao', label: 'Entrega, agenda e impressão' },
           { id: 'alarme', label: 'Alerta de novos pedidos' },
           { id: 'aparencia', label: 'Aparência e módulos' },
           { id: 'seguranca', label: 'Segurança' },
@@ -384,6 +423,170 @@ export function AdminSettingsPage() {
             </div>
           </div>
 
+          <div className="p-5 sm:p-6 space-y-4">
+            <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
+              Agendamento de pedidos
+            </h2>
+            <label className="flex items-center gap-2.5 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={sched.enabled}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    schedulingConfig: { ...sched, enabled: e.target.checked },
+                  })
+                }
+                className="w-4 h-4 accent-[#F97316]"
+              />
+              <span>Permitir pedidos agendados pelo cliente no checkout</span>
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <Input
+                label="Intervalo (min)"
+                type="number"
+                value={sched.slotIntervalMinutes}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    schedulingConfig: { ...sched, slotIntervalMinutes: Number(e.target.value) },
+                  })
+                }
+              />
+              <Input
+                label="Antecedência mín. (min)"
+                type="number"
+                value={sched.minLeadMinutes}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    schedulingConfig: { ...sched, minLeadMinutes: Number(e.target.value) },
+                  })
+                }
+              />
+              <Input
+                label="Máx. pedidos / horário"
+                type="number"
+                value={sched.maxOrdersPerSlot}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    schedulingConfig: { ...sched, maxOrdersPerSlot: Number(e.target.value) },
+                  })
+                }
+              />
+              <Input
+                label="Dias à frente"
+                type="number"
+                value={sched.maxDaysAhead}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    schedulingConfig: { ...sched, maxDaysAhead: Number(e.target.value) },
+                  })
+                }
+              />
+            </div>
+          </div>
+
+          <div className="p-5 sm:p-6 space-y-4">
+            <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
+              Impressão automática e estoque operacional
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Select
+                label="Largura da bobina térmica"
+                value={printCfg.paperWidth}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    printingConfig: { ...printCfg, paperWidth: e.target.value as '58mm' | '80mm' },
+                  })
+                }
+                options={[
+                  { value: '80mm', label: '80mm (Padrão térmica)' },
+                  { value: '58mm', label: '58mm (Compacta)' },
+                ]}
+              />
+              <Select
+                label="Modelo padrão automático"
+                value={printCfg.defaultTemplate}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    printingConfig: {
+                      ...printCfg,
+                      defaultTemplate: e.target.value as 'kitchen' | 'customer' | 'cashier',
+                    },
+                  })
+                }
+                options={[
+                  { value: 'kitchen', label: 'Via da Cozinha' },
+                  { value: 'customer', label: 'Via do Cliente' },
+                  { value: 'cashier', label: 'Via do Caixa' },
+                ]}
+              />
+              <Select
+                label="Baixa automática de estoque em"
+                value={invCfg.deductOnStatus}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    inventoryConfig: {
+                      ...invCfg,
+                      deductOnStatus: e.target.value as 'accepted' | 'preparing',
+                    },
+                  })
+                }
+                options={[
+                  { value: 'accepted', label: 'Ao aceitar pedido' },
+                  { value: 'preparing', label: 'Ao iniciar preparação' },
+                ]}
+              />
+            </div>
+            <div className="flex flex-wrap gap-5">
+              <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={printCfg.autoPrintOnNewOrder}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      printingConfig: { ...printCfg, autoPrintOnNewOrder: e.target.checked },
+                    })
+                  }
+                  className="w-4 h-4 accent-[#F97316]"
+                />
+                Imprimir automaticamente ao chegar pedido novo
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={printCfg.autoPrintOnAccept}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      printingConfig: { ...printCfg, autoPrintOnAccept: e.target.checked },
+                    })
+                  }
+                  className="w-4 h-4 accent-[#F97316]"
+                />
+                Imprimir automaticamente ao aceitar pedido
+              </label>
+            </div>
+            <Input
+              label="URL da Bridge Térmica Local (opcional, para USB/ESC-POS direto)"
+              value={printCfg.bridgeWebhookUrl ?? ''}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  printingConfig: { ...printCfg, bridgeWebhookUrl: e.target.value },
+                })
+              }
+              placeholder="Ex.: http://localhost:4123/print"
+            />
+          </div>
+
           <div className="p-5 sm:p-6 space-y-3">
             <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
               Horários de funcionamento
@@ -449,7 +652,6 @@ export function AdminSettingsPage() {
         </Card>
       )}
 
-      {/* Seção dedicada: Alerta de novos pedidos */}
       {activeTab === 'alarme' && (
         <Card className="space-y-5 max-w-2xl">
           <div className="flex items-center gap-2 pb-3 border-b border-[#E7E5E4] dark:border-stone-800">
@@ -465,7 +667,7 @@ export function AdminSettingsPage() {
                 Ativar som para novos pedidos
               </span>
               <span className="text-xs text-[#78716C] dark:text-stone-400">
-                Toca em loop contínuo ao entrar na Central de Pedidos enquanto houver pedidos aguardando aceite ou recusa.
+                Toca em loop contínuo ao entrar na Central de Pedidos ou KDS enquanto houver pedidos aguardando aceite ou recusa.
               </span>
             </div>
             <input
@@ -539,13 +741,7 @@ export function AdminSettingsPage() {
           )}
 
           <div className="pt-3 border-t border-[#E7E5E4] dark:border-stone-800 text-xs text-[#78716C] dark:text-stone-400 space-y-1">
-            <p>
-              Arquivo configurado em{' '}
-              <code className="font-mono-tabular text-[#292524] dark:text-stone-200">
-                src/config/TOC.ts
-              </code>
-              :
-            </p>
+            <p>Arquivo configurado em src/config/TOC.ts:</p>
             <p className="font-mono-tabular text-[#292524] dark:text-stone-200">
               {ORDER_ALERT_AUDIO.file}
             </p>
@@ -562,10 +758,20 @@ export function AdminSettingsPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="flex items-end gap-3">
                 <div className="flex-1">
-                  <Input
-                    label="Cor principal (Hex)"
-                    value={form.primaryColor}
+                  <Select
+                    label="Cor principal aprovada"
+                    value={
+                      APPROVED_PRIMARY_COLORS.some(
+                        (c) => c.hex.toUpperCase() === form.primaryColor.toUpperCase()
+                      )
+                        ? form.primaryColor.toUpperCase()
+                        : APPROVED_PRIMARY_COLORS[0].hex
+                    }
                     onChange={(e) => setForm({ ...form, primaryColor: e.target.value })}
+                    options={APPROVED_PRIMARY_COLORS.map((c) => ({
+                      value: c.hex,
+                      label: `${c.label} (${c.hex})`,
+                    }))}
                   />
                 </div>
                 <span
@@ -576,10 +782,20 @@ export function AdminSettingsPage() {
               </div>
               <div className="flex items-end gap-3">
                 <div className="flex-1">
-                  <Input
-                    label="Cor secundária (Hex)"
-                    value={form.secondaryColor}
+                  <Select
+                    label="Cor secundária aprovada"
+                    value={
+                      APPROVED_SECONDARY_COLORS.some(
+                        (c) => c.hex.toUpperCase() === form.secondaryColor.toUpperCase()
+                      )
+                        ? form.secondaryColor.toUpperCase()
+                        : APPROVED_SECONDARY_COLORS[0].hex
+                    }
                     onChange={(e) => setForm({ ...form, secondaryColor: e.target.value })}
+                    options={APPROVED_SECONDARY_COLORS.map((c) => ({
+                      value: c.hex,
+                      label: `${c.label} (${c.hex})`,
+                    }))}
                   />
                 </div>
                 <span
@@ -592,9 +808,11 @@ export function AdminSettingsPage() {
           </div>
 
           <div className="p-5 sm:p-6 space-y-3">
-            <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
-              Módulos opcionais
-            </h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[#292524] dark:text-stone-100">
+                Módulos opcionais (ative ou desative e clique em Salvar configurações)
+              </h2>
+            </div>
             <div className="divide-y divide-[#E7E5E4] dark:divide-stone-800">
               {Object.values(MODULE_CATALOG).map((mod) => {
                 const diag = moduleDiagnostics[mod.id];
@@ -620,7 +838,7 @@ export function AdminSettingsPage() {
                       <input
                         type="checkbox"
                         checked={Boolean(features[flagKey])}
-                        onChange={(e) => setLocalFeaturePreview(flagKey, e.target.checked)}
+                        onChange={(e) => handleToggleFeatureFlag(flagKey, e.target.checked)}
                         aria-label={`Alternar módulo ${mod.name}`}
                         className="w-4 h-4 accent-[#F97316] cursor-pointer shrink-0"
                       />
@@ -638,19 +856,19 @@ export function AdminSettingsPage() {
           <div className="flex items-center gap-2.5 pb-3 border-b border-[#E7E5E4] dark:border-stone-800">
             <Lock className="w-4 h-4 text-[#F97316]" />
             <h2 className="text-base font-semibold text-[#292524] dark:text-stone-100">
-              Segurança de acesso ao painel
+              Segurança e controle de acesso por função (RBAC)
             </h2>
           </div>
 
           <Alert
             tone="info"
-            title="Acesso restrito ao administrador principal"
-            description={`O acesso administrativo é protegido por autenticação com e-mail e senha no Firebase Authentication e restrito exclusivamente ao administrador ${AUTHORIZED_ADMIN_EMAIL}.`}
+            title="Acesso protegido por regras de banco e funções da equipe"
+            description={`O proprietário principal (${AUTHORIZED_ADMIN_EMAIL}) controla permissões de gerentes, cozinha, caixa e atendentes em Equipe e Permissões. Perfis operacionais nunca acessam áreas financeiras ou configurações críticas.`}
           />
 
           <div className="rounded-lg border border-[#E7E5E4] dark:border-stone-800 bg-[#F7F8FA] dark:bg-stone-950/60 p-4 space-y-2 text-xs text-[#78716C] dark:text-stone-400">
             <div className="flex items-center justify-between gap-2">
-              <span>Conta autorizada</span>
+              <span>Proprietário principal</span>
               <span className="font-mono-tabular font-semibold text-[#292524] dark:text-stone-100">
                 {AUTHORIZED_ADMIN_EMAIL}
               </span>
@@ -658,7 +876,7 @@ export function AdminSettingsPage() {
             <div className="flex items-center justify-between gap-2">
               <span>Provedor ativo</span>
               <span className="font-medium text-[#292524] dark:text-stone-100">
-                Firebase E-mail / Senha
+                Firebase E-mail / Senha + Regras por função (Firestore Rules)
               </span>
             </div>
           </div>

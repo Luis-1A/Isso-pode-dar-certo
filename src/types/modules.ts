@@ -16,6 +16,13 @@ export type ModuleId =
   | 'payments'
   | 'advancedReports'
   | 'promotions'
+  | 'kitchen'
+  | 'inventory'
+  | 'cashRegister'
+  | 'printing'
+  | 'assistant'
+  | 'notifications'
+  | 'staffPermissions'
   | 'settings';
 
 export type FeatureKey =
@@ -30,7 +37,30 @@ export type FeatureKey =
   | 'deliveryManagement'
   | 'advancedReports'
   | 'promotions'
-  | 'multiFlavor';
+  | 'multiFlavor'
+  | 'kitchen'
+  | 'inventory'
+  | 'cashRegister'
+  | 'printing'
+  | 'assistant'
+  | 'notifications';
+
+export type AdminPermission =
+  | 'dashboard'
+  | 'orders'
+  | 'kitchen'
+  | 'deliverers'
+  | 'products'
+  | 'inventory'
+  | 'customers'
+  | 'promotions'
+  | 'cashRegister'
+  | 'reports'
+  | 'customizer'
+  | 'loyalty'
+  | 'staff'
+  | 'notifications'
+  | 'settings';
 
 export interface ModuleDefinition {
   id: ModuleId;
@@ -56,6 +86,7 @@ export interface NavigationLinkConfig {
   label: string;
   to: string;
   moduleId?: ModuleId;
+  permission?: AdminPermission;
   requiresAuth?: boolean;
   requiresAdmin?: boolean;
 }

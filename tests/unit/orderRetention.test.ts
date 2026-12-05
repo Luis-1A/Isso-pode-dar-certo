@@ -18,7 +18,7 @@ function makeOrder(overrides: Partial<Order> = {}): Order {
     trackingToken: 'tok_123456789012',
     idempotencyKey: 'idemp_1234567890',
     customerName: 'Cliente Teste',
-    customerPhone: '11999999999',
+    customerPhone: '00999999999',
     deliveryMode: 'delivery',
     paymentMethod: 'pix',
     items: [],

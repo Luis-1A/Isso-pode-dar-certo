@@ -74,22 +74,58 @@ export const MODULE_CATALOG: Record<ModuleId, ModuleDefinition> = {
     routes: ['/admin/clientes'],
     permissions: ['customer', 'admin'],
   },
+  kitchen: {
+    id: 'kitchen',
+    name: 'Painel de Cozinha (KDS)',
+    description: 'Quadro operacional por colunas para preparo sem exposição financeira.',
+    featureFlag: 'kitchen',
+    dependencies: ['orders'],
+    routes: ['/admin/cozinha'],
+    permissions: ['admin'],
+  },
+  inventory: {
+    id: 'inventory',
+    name: 'Controle de Estoque',
+    description: 'Ingredientes, receitas por pizza, movimentações e baixa automática.',
+    featureFlag: 'inventory',
+    dependencies: ['products', 'orders'],
+    routes: ['/admin/estoque'],
+    permissions: ['admin'],
+  },
+  cashRegister: {
+    id: 'cashRegister',
+    name: 'Controle de Caixa',
+    description: 'Abertura, fechamento, sangria, reforço e conferência por forma de pagamento.',
+    featureFlag: 'cashRegister',
+    dependencies: ['orders', 'payments'],
+    routes: ['/admin/caixa'],
+    permissions: ['admin'],
+  },
   coupons: {
     id: 'coupons',
-    name: 'Cupons e Promoções',
+    name: 'Cupons de Desconto',
     description: 'Descontos percentuais ou fixos com limites de uso e validade.',
     featureFlag: 'coupons',
     dependencies: ['cart', 'checkout'],
-    routes: ['/admin/cupons'],
+    routes: ['/admin/cupons', '/admin/promocoes'],
+    permissions: ['public', 'admin'],
+  },
+  promotions: {
+    id: 'promotions',
+    name: 'Combos e Promoções',
+    description: 'Combos completos e descontos automáticos por categoria, produto ou horário.',
+    featureFlag: 'promotions',
+    dependencies: ['products', 'cart'],
+    routes: ['/', '/admin/promocoes'],
     permissions: ['public', 'admin'],
   },
   loyalty: {
     id: 'loyalty',
-    name: 'Fidelidade',
-    description: 'Acúmulo de pontos por pedido e histórico de recompensas.',
+    name: 'Programa de Fidelidade',
+    description: 'Acúmulo de pontos, catálogo de recompensas e histórico transparente.',
     featureFlag: 'loyalty',
     dependencies: ['customers', 'orders'],
-    routes: ['/meus-pedidos'],
+    routes: ['/meus-pedidos', '/admin/fidelidade'],
     permissions: ['customer', 'admin'],
   },
   reviews: {
@@ -112,12 +148,12 @@ export const MODULE_CATALOG: Record<ModuleId, ModuleDefinition> = {
   },
   scheduling: {
     id: 'scheduling',
-    name: 'Agendamento',
-    description: 'Escolha de data e janela de horário para entrega programada.',
+    name: 'Agendamento de Pedidos',
+    description: 'Escolha de janela futura respeitando horários, antecedência mínima e capacidade.',
     featureFlag: 'scheduling',
     dependencies: ['checkout', 'settings'],
-    routes: ['/checkout'],
-    permissions: ['public', 'customer'],
+    routes: ['/checkout', '/admin/pedidos'],
+    permissions: ['public', 'customer', 'admin'],
   },
   deliveryManagement: {
     id: 'deliveryManagement',
@@ -137,22 +173,49 @@ export const MODULE_CATALOG: Record<ModuleId, ModuleDefinition> = {
     routes: ['/checkout'],
     permissions: ['public', 'admin'],
   },
-  promotions: {
-    id: 'promotions',
-    name: 'Promoções e Combos',
-    description: 'Destaques promocionais configuráveis no cardápio.',
-    featureFlag: 'promotions',
-    dependencies: ['products'],
-    routes: ['/'],
-    permissions: ['public', 'admin'],
-  },
   advancedReports: {
     id: 'advancedReports',
-    name: 'Relatórios Avançados',
-    description: 'Análise de faturamento, ticket médio, cancelamentos e exportação CSV.',
+    name: 'Relatórios Inteligentes',
+    description: 'Lucro líquido estimado, combos, promoções, custos, insights e exportação.',
     featureFlag: 'advancedReports',
     dependencies: ['orders', 'products', 'customers'],
     routes: ['/admin/relatorios'],
+    permissions: ['admin'],
+  },
+  printing: {
+    id: 'printing',
+    name: 'Impressão Automática',
+    description: 'Comandas 58mm/80mm para cliente, cozinha e caixa com controle de fila.',
+    featureFlag: 'printing',
+    dependencies: ['orders'],
+    routes: ['/admin/pedidos', '/admin/cozinha'],
+    permissions: ['admin'],
+  },
+  assistant: {
+    id: 'assistant',
+    name: 'Assistente Inteligente',
+    description: 'Atendimento virtual guiado pelo cardápio, combos, promoções e horários reais.',
+    featureFlag: 'assistant',
+    dependencies: ['storefront', 'products'],
+    routes: ['/'],
+    permissions: ['public'],
+  },
+  notifications: {
+    id: 'notifications',
+    name: 'Centro de Notificações',
+    description: 'Alertas operacionais de atrasos, estoque baixo, agendamentos e pagamentos.',
+    featureFlag: 'notifications',
+    dependencies: ['orders'],
+    routes: ['/admin/notificacoes'],
+    permissions: ['admin'],
+  },
+  staffPermissions: {
+    id: 'staffPermissions',
+    name: 'Permissões da Equipe',
+    description: 'Cargos e acessos individuais para proprietário, gerente, cozinha, atendente e caixa.',
+    required: true,
+    dependencies: ['settings'],
+    routes: ['/admin/funcionarios'],
     permissions: ['admin'],
   },
   settings: {
@@ -178,7 +241,10 @@ export function evaluateModuleRegistry(features: FeaturesConfig): Record<ModuleI
   const result = {} as Record<ModuleId, ModuleDiagnostic>;
   const memo = new Map<ModuleId, boolean>();
 
-  const resolveActive = (id: ModuleId, stack = new Set<ModuleId>()): { active: boolean; missing: ModuleId[] } => {
+  const resolveActive = (
+    id: ModuleId,
+    stack = new Set<ModuleId>()
+  ): { active: boolean; missing: ModuleId[] } => {
     if (stack.has(id)) return { active: false, missing: [] };
     const def = MODULE_CATALOG[id];
     const enabled = isFeatureFlagEnabled(id, features);
@@ -190,10 +256,8 @@ export function evaluateModuleRegistry(features: FeaturesConfig): Record<ModuleI
     stack.add(id);
     const missing: ModuleId[] = [];
     for (const dep of def.dependencies) {
-      // Allow checkout even if deliveryManagement optional flag is off by checking featureFlag only when dep is required or enabled
       const depEnabled = isFeatureFlagEnabled(dep, features);
       if (!depEnabled) {
-        // deliveryManagement is optional for pickup-only setups; treat as hard missing only for strict dependents
         if (id === 'checkout' && dep === 'deliveryManagement') continue;
         missing.push(dep);
       } else {
@@ -218,7 +282,7 @@ export function evaluateModuleRegistry(features: FeaturesConfig): Record<ModuleI
       active,
       missingDependencies: missing,
       reason: !enabled
-        ? 'Desativado em features.ts'
+        ? 'Desativado nas configurações da loja'
         : missing.length > 0
           ? `Dependências desativadas: ${missing.join(', ')}`
           : undefined,

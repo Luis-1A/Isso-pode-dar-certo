@@ -1,14 +1,20 @@
-import React, { useEffect, useState } from 'react';
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   ClipboardList,
+  ChefHat,
   Pizza,
+  Package,
   Users,
   Tag,
+  Wallet,
   Truck,
   BarChart3,
   Settings,
+  Award,
+  UserCheck,
+  Bell,
   ExternalLink,
   ShieldAlert,
   Lock,
@@ -16,6 +22,7 @@ import {
   EyeOff,
   LogOut,
   Menu,
+  Paintbrush,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { adminNavigation } from '../../config/navigation';
@@ -23,27 +30,42 @@ import { AUTHORIZED_ADMIN_EMAIL, useAuth } from '../../app/providers/AuthProvide
 import { useStore } from '../../app/providers/StoreProvider';
 import { useToast } from '../../app/providers/ToastProvider';
 import { ordersService } from '../../services/orders/ordersService';
-import { orderAlertService } from '../../services/notifications/orderAlertService';
+import { inventoryService } from '../../services/inventory/inventoryService';
+import {
+  evaluateOperationalAlerts,
+  notificationsService,
+} from '../../services/notifications/notificationsService';
+import { getDefaultAdminLandingRoute, STAFF_ROLE_LABELS } from '../../utils/rbac';
+import type { AdminNotification, Ingredient, Order } from '../../types/domain';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
+import { Badge } from '../../components/ui/Card';
 import { Drawer } from '../../components/ui/Modal';
 import { LoadingState } from '../../components/ui/Feedback';
 
 const ICON_MAP: Record<string, React.ReactNode> = {
   'adm-dashboard': <LayoutDashboard className="w-4 h-4 shrink-0" />,
   'adm-orders': <ClipboardList className="w-4 h-4 shrink-0" />,
-  'adm-products': <Pizza className="w-4 h-4 shrink-0" />,
-  'adm-customers': <Users className="w-4 h-4 shrink-0" />,
-  'adm-coupons': <Tag className="w-4 h-4 shrink-0" />,
+  'adm-kitchen': <ChefHat className="w-4 h-4 shrink-0" />,
   'adm-deliverers': <Truck className="w-4 h-4 shrink-0" />,
+  'adm-products': <Pizza className="w-4 h-4 shrink-0" />,
+  'adm-inventory': <Package className="w-4 h-4 shrink-0" />,
+  'adm-customers': <Users className="w-4 h-4 shrink-0" />,
+  'adm-promotions': <Tag className="w-4 h-4 shrink-0" />,
+  'adm-cash': <Wallet className="w-4 h-4 shrink-0" />,
   'adm-reports': <BarChart3 className="w-4 h-4 shrink-0" />,
+  'adm-customizer': <Paintbrush className="w-4 h-4 shrink-0" />,
+  'adm-loyalty': <Award className="w-4 h-4 shrink-0" />,
+  'adm-staff': <UserCheck className="w-4 h-4 shrink-0" />,
+  'adm-notifications': <Bell className="w-4 h-4 shrink-0" />,
   'adm-settings': <Settings className="w-4 h-4 shrink-0" />,
 };
 
 const NAV_GROUPS: Array<{ title: string; ids: string[] }> = [
-  { title: 'Operação', ids: ['adm-dashboard', 'adm-orders', 'adm-deliverers'] },
-  { title: 'Catálogo e clientes', ids: ['adm-products', 'adm-customers', 'adm-coupons'] },
-  { title: 'Gestão', ids: ['adm-reports', 'adm-settings'] },
+  { title: 'Operação', ids: ['adm-dashboard', 'adm-orders', 'adm-kitchen', 'adm-deliverers'] },
+  { title: 'Gestão', ids: ['adm-products', 'adm-inventory', 'adm-promotions', 'adm-customers', 'adm-loyalty'] },
+  { title: 'Financeiro', ids: ['adm-cash', 'adm-reports'] },
+  { title: 'Configurações', ids: ['adm-customizer', 'adm-staff', 'adm-notifications', 'adm-settings'] },
 ];
 
 function mapAuthError(err: unknown): string {
@@ -66,25 +88,52 @@ function mapAuthError(err: unknown): string {
 
 export function AdminLayout() {
   const { pathname } = useLocation();
-  const { user, authReady, isAdmin, signInAdmin, sendAdminPasswordReset, signOut, signingIn } =
-    useAuth();
+  const {
+    user,
+    authReady,
+    isAdmin,
+    staffProfile,
+    staffRole,
+    hasPermission,
+    signInAdmin,
+    sendAdminPasswordReset,
+    signOut,
+    signingIn,
+  } = useAuth();
   const { settings, isModuleActive } = useStore();
   const { showToast } = useToast();
 
-  const [email, setEmail] = useState(AUTHORIZED_ADMIN_EMAIL);
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [sendingReset, setSendingReset] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [bellOpen, setBellOpen] = useState(false);
+  const bellRef = useRef<HTMLDivElement | null>(null);
+  const latestOrdersRef = useRef<Order[]>([]);
+  const latestIngredientsRef = useRef<Ingredient[]>([]);
+
   useEffect(() => {
     setMobileMenuOpen(false);
+    setBellOpen(false);
   }, [pathname]);
 
   useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (bellRef.current && !bellRef.current.contains(e.target as Node)) {
+        setBellOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  useEffect(() => {
     if (!authReady || !user || !isAdmin) return;
-    const detachUnlock = orderAlertService.attachUnlockListeners();
+    if (!hasPermission('reports') && !hasPermission('cashRegister')) return;
 
     const runRetention = () => {
       void ordersService.syncAndPurgeFinishedOrders(user.uid).catch((err) => {
@@ -94,16 +143,54 @@ export function AdminLayout() {
     runRetention();
     const timer = window.setInterval(runRetention, 30 * 60 * 1000);
     return () => {
-      detachUnlock();
       window.clearInterval(timer);
     };
-  }, [authReady, user, isAdmin]);
+  }, [authReady, user, isAdmin, staffRole]);
+
+  const notificationsEnabled = isModuleActive('notifications');
+
+  useEffect(() => {
+    if (!authReady || !user || !isAdmin || !notificationsEnabled) return;
+
+    const syncNow = () => {
+      const drafts = evaluateOperationalAlerts({
+        orders: latestOrdersRef.current,
+        ingredients: latestIngredientsRef.current,
+      });
+      if (drafts.length > 0) {
+        void notificationsService.syncOperationalNotifications(drafts);
+      }
+    };
+
+    const unsubNotifs = notificationsService.subscribeNotifications(setNotifications, 40);
+    const unsubOrders = ordersService.subscribeActiveAdminOrders((orders) => {
+      latestOrdersRef.current = orders;
+      syncNow();
+    });
+    const unsubIngs = isModuleActive('inventory')
+      ? inventoryService.subscribeIngredients((ings) => {
+          latestIngredientsRef.current = ings;
+          syncNow();
+        })
+      : () => {};
+
+    return () => {
+      unsubNotifs();
+      unsubOrders();
+      unsubIngs();
+    };
+  }, [authReady, user, isAdmin, notificationsEnabled]);
+
+  const unreadNotifications = useMemo(
+    () => notifications.filter((n) => !n.read),
+    [notifications]
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
     try {
-      await signInAdmin(email, password);
+      await signInAdmin(email || AUTHORIZED_ADMIN_EMAIL, password);
       setPassword('');
       showToast({ tone: 'success', title: 'Acesso liberado ao painel' });
     } catch (err) {
@@ -115,11 +202,12 @@ export function AdminLayout() {
     setSendingReset(true);
     setLoginError(null);
     try {
-      await sendAdminPasswordReset();
+      const target = email.trim() || AUTHORIZED_ADMIN_EMAIL;
+      await sendAdminPasswordReset(target);
       showToast({
         tone: 'success',
         title: 'E-mail de redefinição enviado',
-        description: `Verifique a caixa de entrada de ${AUTHORIZED_ADMIN_EMAIL}.`,
+        description: `Verifique a caixa de entrada de ${target}.`,
       });
     } catch (err) {
       setLoginError(mapAuthError(err));
@@ -149,7 +237,7 @@ export function AdminLayout() {
                 Acesso ao Painel
               </h1>
               <p className="text-xs text-[#78716C] dark:text-stone-400">
-                Exclusivo para o administrador autorizado
+                Exclusivo para proprietário e equipe autorizada
               </p>
             </div>
           </div>
@@ -161,7 +249,7 @@ export function AdminLayout() {
                 <span className="font-semibold text-[#292524] dark:text-stone-100">
                   {user.email}
                 </span>{' '}
-                não tem permissão para acessar o painel da {settings.storeName}.
+                não tem permissão ativa para acessar o painel da {settings.storeName}.
               </p>
               <div className="flex flex-wrap gap-3">
                 <Button onClick={() => void signOut()}>
@@ -176,13 +264,13 @@ export function AdminLayout() {
           ) : (
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
               <Input
-                label="E-mail autorizado"
+                label="E-mail da equipe ou proprietário"
                 type="email"
                 required
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder={AUTHORIZED_ADMIN_EMAIL}
+                placeholder="nome@pizzaria.com"
               />
 
               <div className="space-y-1.5">
@@ -250,9 +338,20 @@ export function AdminLayout() {
     );
   }
 
-  const visibleNav = adminNavigation.filter(
-    (item) => !item.moduleId || isModuleActive(item.moduleId)
-  );
+  // Redireciona perfis operacionais (ex.: cozinha/atendente) da raiz /admin se não tiverem Visão Geral
+  if (pathname === '/admin' && !hasPermission('dashboard')) {
+    const landing = getDefaultAdminLandingRoute(staffProfile);
+    if (landing !== '/admin') {
+      return <Navigate to={landing} replace />;
+    }
+  }
+
+  const visibleNav = adminNavigation.filter((item) => {
+    const modOk = !item.moduleId || isModuleActive(item.moduleId);
+    const permOk = !item.permission || hasPermission(item.permission);
+    return modOk && permOk;
+  });
+
   const currentSection =
     visibleNav.find((item) =>
       item.to === '/admin' ? pathname === '/admin' : pathname.startsWith(item.to)
@@ -282,16 +381,23 @@ export function AdminLayout() {
                       to={item.to}
                       onClick={onNavigate}
                       className={clsx(
-                        'flex items-center gap-2.5 px-3 min-h-9 py-1.5 rounded-lg text-sm transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]',
+                        'flex items-center justify-between gap-2 px-3 min-h-9 py-1.5 rounded-lg text-sm transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]',
                         active
                           ? 'bg-orange-50 dark:bg-orange-950/50 text-[#EA580C] dark:text-orange-300 font-semibold'
                           : 'text-[#292524]/80 dark:text-stone-300 font-medium hover:bg-[#F3F4F6] dark:hover:bg-stone-800 hover:text-[#292524]'
                       )}
                     >
-                      <span className={active ? 'text-[#F97316]' : 'text-[#78716C]'}>
-                        {ICON_MAP[item.id]}
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className={active ? 'text-[#F97316]' : 'text-[#78716C]'}>
+                          {ICON_MAP[item.id]}
+                        </span>
+                        <span className="truncate">{item.label}</span>
                       </span>
-                      <span className="truncate">{item.label}</span>
+                      {item.id === 'adm-notifications' && unreadNotifications.length > 0 && (
+                        <span className="font-mono-tabular text-[11px] font-bold px-1.5 py-0.5 rounded bg-[#F97316] text-white">
+                          {unreadNotifications.length}
+                        </span>
+                      )}
                     </Link>
                   );
                 })}
@@ -301,11 +407,16 @@ export function AdminLayout() {
         })}
       </nav>
 
-      {/* Rodapé único da conta (sem repetição no cabeçalho superior) */}
       <div className="p-3 border-t border-[#E7E5E4] dark:border-stone-800 space-y-1.5">
-        <div className="px-2 py-1">
+        <div className="px-2 py-1 space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#292524] dark:text-stone-200 truncate">
+              {staffProfile?.displayName || user.displayName || 'Equipe'}
+            </span>
+            {staffRole && <Badge tone="neutral">{STAFF_ROLE_LABELS[staffRole]}</Badge>}
+          </div>
           <p
-            className="text-xs font-medium text-[#78716C] dark:text-stone-400 truncate"
+            className="text-[11px] font-medium text-[#78716C] dark:text-stone-400 truncate"
             title={user.email ?? undefined}
           >
             {user.email}
@@ -334,8 +445,17 @@ export function AdminLayout() {
   );
 
   return (
-    <div className="min-h-screen flex bg-[#F7F8FA] dark:bg-stone-950 text-[#292524] dark:text-stone-100">
-      {/* Sidebar Desktop Fixa */}
+    <div
+      style={
+        {
+          '--color-primary': '#F97316',
+          '--color-primary-hover': '#EA580C',
+          '--color-secondary': '#DC4938',
+          '--color-cream': '#FFF7ED',
+        } as React.CSSProperties
+      }
+      className="min-h-screen flex bg-[#F7F8FA] dark:bg-stone-950 text-[#292524] dark:text-stone-100"
+    >
       <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-[#E7E5E4] dark:border-stone-800 bg-white dark:bg-stone-900 sticky top-0 h-screen no-print">
         <div className="h-14 px-4 flex items-center gap-2.5 border-b border-[#E7E5E4] dark:border-stone-800 shrink-0">
           <img
@@ -351,7 +471,6 @@ export function AdminLayout() {
         {renderSidebarContent()}
       </aside>
 
-      {/* Menu lateral recolhível Mobile */}
       <Drawer
         open={mobileMenuOpen}
         onClose={() => setMobileMenuOpen(false)}
@@ -361,21 +480,83 @@ export function AdminLayout() {
         {renderSidebarContent(() => setMobileMenuOpen(false))}
       </Drawer>
 
-      {/* Coluna Principal */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 border-b border-[#E7E5E4] dark:border-stone-800 bg-white dark:bg-stone-900 px-4 sm:px-6 lg:px-8 flex items-center gap-3 sticky top-0 z-20 no-print">
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            className="lg:hidden p-2 -ml-2 rounded-lg text-[#292524] dark:text-stone-200 hover:bg-[#F3F4F6] dark:hover:bg-stone-800 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]"
-            aria-label="Abrir menu administrativo"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
+        <header className="h-14 border-b border-[#E7E5E4] dark:border-stone-800 bg-white dark:bg-stone-900 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sticky top-0 z-20 no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 -ml-2 rounded-lg text-[#292524] dark:text-stone-200 hover:bg-[#F3F4F6] dark:hover:bg-stone-800 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]"
+              aria-label="Abrir menu administrativo"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
 
-          <span className="text-sm font-semibold text-[#292524] dark:text-stone-100 truncate">
-            {currentSection?.label ?? 'Painel'}
-          </span>
+            <span className="text-sm font-semibold text-[#292524] dark:text-stone-100 truncate">
+              {currentSection?.label ?? 'Painel'}
+            </span>
+          </div>
+
+          {notificationsEnabled && hasPermission('notifications') && (
+            <div ref={bellRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setBellOpen((v) => !v)}
+                aria-label="Abrir centro de notificações"
+                className="relative p-2 rounded-lg border border-[#E7E5E4] dark:border-stone-800 hover:bg-[#F7F8FA] dark:hover:bg-stone-800 text-[#292524] dark:text-stone-200 cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadNotifications.length > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-[#F97316] text-white text-[10px] font-bold flex items-center justify-center font-mono-tabular">
+                    {unreadNotifications.length}
+                  </span>
+                )}
+              </button>
+
+              {bellOpen && (
+                <div className="absolute right-0 mt-2 w-80 rounded-xl border border-[#E7E5E4] dark:border-stone-800 bg-white dark:bg-stone-900 shadow-lg z-30 overflow-hidden">
+                  <div className="px-4 py-2.5 border-b border-[#E7E5E4] dark:border-stone-800 flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#292524] dark:text-stone-100">
+                      Notificações ({unreadNotifications.length})
+                    </span>
+                    <Link
+                      to="/admin/notificacoes"
+                      onClick={() => setBellOpen(false)}
+                      className="text-xs font-semibold text-[#EA580C] hover:underline"
+                    >
+                      Ver todas
+                    </Link>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-[#E7E5E4] dark:divide-stone-800">
+                    {unreadNotifications.length === 0 ? (
+                      <p className="p-4 text-xs text-[#78716C] text-center">
+                        Nenhum alerta pendente no momento.
+                      </p>
+                    ) : (
+                      unreadNotifications.slice(0, 6).map((n) => (
+                        <Link
+                          key={n.id}
+                          to={n.link}
+                          onClick={() => {
+                            setBellOpen(false);
+                            void notificationsService.markAsRead(n.id, user.uid);
+                          }}
+                          className="block px-4 py-3 hover:bg-[#F7F8FA] dark:hover:bg-stone-800/50 transition-colors"
+                        >
+                          <p className="text-xs font-semibold text-[#292524] dark:text-stone-100">
+                            {n.title}
+                          </p>
+                          <p className="text-[11px] text-[#78716C] mt-0.5 line-clamp-2">
+                            {n.message}
+                          </p>
+                        </Link>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">

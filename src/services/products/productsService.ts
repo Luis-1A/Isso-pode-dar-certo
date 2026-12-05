@@ -18,6 +18,7 @@ import { OperationType, handleFirestoreError } from '../../core/errors/firestore
 import type { Category, Product } from '../../types/domain';
 import { SEED_CATEGORIES, SEED_COUPONS, SEED_DELIVERERS, SEED_PRODUCTS } from '../seed/initialCatalog';
 import { businessConfig } from '../../config/business';
+import { toFirestoreSettingsPayload } from '../settings/settingsService';
 
 export const productsService = {
   subscribeCategories(onData: (categories: Category[]) => void): Unsubscribe {
@@ -45,7 +46,13 @@ export const productsService = {
           onData(SEED_PRODUCTS);
           return;
         }
-        const items = snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Product, 'id'>) }));
+        const items = snapshot.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<Product, 'id'>) }))
+          .sort((a, b) => {
+            const orderDiff = (a.displayOrder ?? 999) - (b.displayOrder ?? 999);
+            if (orderDiff !== 0) return orderDiff;
+            return a.name.localeCompare(b.name, 'pt-BR');
+          });
         onData(items);
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'products')
@@ -55,15 +62,59 @@ export const productsService = {
   async createCategory(category: Omit<Category, 'createdAt' | 'updatedAt'>): Promise<void> {
     try {
       await setDoc(doc(db, 'categories', category.id), {
-        name: category.name,
-        slug: category.slug,
-        order: category.order,
-        active: category.active,
+        name: category.name.trim().slice(0, 60),
+        slug: category.slug.trim().slice(0, 64),
+        order: Number(category.order),
+        active: Boolean(category.active),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `categories/${category.id}`);
+    }
+  },
+
+  async updateCategory(category: Category): Promise<void> {
+    try {
+      await updateDoc(doc(db, 'categories', category.id), {
+        name: category.name.trim().slice(0, 60),
+        slug: category.slug.trim().slice(0, 64),
+        order: Number(category.order),
+        active: Boolean(category.active),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `categories/${category.id}`);
+    }
+  },
+
+  async reorderCategories(categories: Category[]): Promise<void> {
+    try {
+      const batch = writeBatch(db);
+      categories.forEach((cat, idx) => {
+        batch.update(doc(db, 'categories', cat.id), {
+          order: idx + 1,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'categories/reorder');
+    }
+  },
+
+  async reorderProducts(products: Product[]): Promise<void> {
+    try {
+      const batch = writeBatch(db);
+      products.forEach((prod, idx) => {
+        batch.update(doc(db, 'products', prod.id), {
+          displayOrder: idx + 1,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'products/reorder');
     }
   },
 
@@ -77,6 +128,9 @@ export const productsService = {
         description: product.description,
         imageUrl: product.imageUrl,
         basePrice: Number(product.basePrice),
+        ...(typeof product.displayOrder === 'number'
+          ? { displayOrder: Math.max(0, Math.min(10000, Math.round(product.displayOrder))) }
+          : {}),
         active: product.active,
         available: product.available,
         featured: product.featured,
@@ -293,25 +347,7 @@ export const productsService = {
 
       if (!existingSettingsSnap.exists()) {
         restBatch.set(doc(db, 'storeSettings', 'public'), {
-          storeName: businessConfig.storeName,
-          tagline: businessConfig.tagline,
-          phone: businessConfig.phone,
-          whatsapp: businessConfig.whatsapp,
-          address: businessConfig.address,
-          logoUrl: businessConfig.logoUrl,
-          pixKey: businessConfig.pixKey,
-          isDemoData: businessConfig.isDemoData ?? true,
-          minOrderValue: businessConfig.minOrderValue,
-          deliveryFee: businessConfig.deliveryFee,
-          estimatedMinutes: businessConfig.estimatedMinutes,
-          isOpenOverride: businessConfig.isOpenOverride,
-          acceptPickup: businessConfig.acceptPickup,
-          acceptDelivery: businessConfig.acceptDelivery,
-          paymentMethods: businessConfig.paymentMethods,
-          deliveryZones: businessConfig.deliveryZones,
-          openingHours: businessConfig.openingHours,
-          primaryColor: businessConfig.primaryColor,
-          secondaryColor: businessConfig.secondaryColor,
+          ...toFirestoreSettingsPayload(businessConfig),
           updatedAt: serverTimestamp(),
         });
         hasRestWrites = true;

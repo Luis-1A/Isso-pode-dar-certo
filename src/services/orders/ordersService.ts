@@ -9,6 +9,7 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  updateDoc,
   where,
   writeBatch,
   type DocumentData,
@@ -21,23 +22,33 @@ import { OperationType, handleFirestoreError } from '../../core/errors/firestore
 import type {
   Address,
   CartItem,
+  Combo,
   Coupon,
   DeliveryMode,
+  LoyaltySettings,
   MonthlyRevenueSummary,
   Order,
   OrderStatus,
   OrderTrackingPublic,
   PaymentMethod,
+  PaymentStatus,
   Product,
+  Promotion,
   StoreSettings,
 } from '../../types/domain';
 import { createId, createTrackingCode, createTrackingToken } from '../../utils/formatters';
 import {
-  calculateCartTotals,
   calculateCustomizedUnitPrice,
   canTransitionOrderStatus,
   isStoreCurrentlyOpen,
 } from '../../utils/pricing';
+import { evaluatePromotionsAndCombos } from '../../utils/promotionsEngine';
+import { buildScheduledCountsBySlot, validateScheduledSlot } from '../../utils/scheduling';
+import {
+  DEFAULT_LOYALTY_SETTINGS,
+  calculatePointsEarned,
+  calculatePointsRedemptionDiscount,
+} from '../../utils/loyaltyEngine';
 import {
   ACTIVE_ORDER_STATUSES,
   FINISHED_ORDER_STATUSES,
@@ -51,6 +62,9 @@ import { integrationsConfig } from '../../config/checkout';
 import { businessConfig } from '../../config/business';
 import { SEED_PRODUCTS } from '../seed/initialCatalog';
 import { couponsService } from '../coupons/couponsService';
+import { inventoryService } from '../inventory/inventoryService';
+import { loyaltyService } from '../loyalty/loyaltyService';
+import { cashRegisterService } from '../cashRegister/cashRegisterService';
 
 const RECENT_ORDERS_STORAGE_KEY = 'pizza_suas_recent_orders';
 let activeSyncPromise: Promise<{ settledCount: number; purgedCount: number }> | null = null;
@@ -111,17 +125,31 @@ function mapOrderDoc(id: string, data: Record<string, unknown>): Order {
     deliveryMode: (data.deliveryMode as DeliveryMode) ?? 'delivery',
     address: data.address as Address | undefined,
     paymentMethod: (data.paymentMethod as PaymentMethod) ?? 'pix',
+    paymentStatus: (data.paymentStatus as PaymentStatus) ?? 'pending',
+    paymentConfirmedAt: typeof data.paymentConfirmedAt === 'string' ? data.paymentConfirmedAt : undefined,
+    paymentConfirmedBy: typeof data.paymentConfirmedBy === 'string' ? data.paymentConfirmedBy : undefined,
     changeFor: typeof data.changeFor === 'number' ? data.changeFor : undefined,
     items: (data.items as Order['items']) ?? [],
     subtotal: Number(data.subtotal ?? 0),
     discount: Number(data.discount ?? 0),
+    comboDiscount: typeof data.comboDiscount === 'number' ? data.comboDiscount : 0,
+    promoDiscount: typeof data.promoDiscount === 'number' ? data.promoDiscount : 0,
+    loyaltyDiscount: typeof data.loyaltyDiscount === 'number' ? data.loyaltyDiscount : 0,
+    loyaltyPointsUsed: typeof data.loyaltyPointsUsed === 'number' ? data.loyaltyPointsUsed : 0,
+    appliedComboIds: Array.isArray(data.appliedComboIds) ? (data.appliedComboIds as string[]) : undefined,
+    appliedPromotionIds: Array.isArray(data.appliedPromotionIds)
+      ? (data.appliedPromotionIds as string[])
+      : undefined,
     couponCode: typeof data.couponCode === 'string' ? data.couponCode : undefined,
     deliveryFee: Number(data.deliveryFee ?? 0),
     total: Number(data.total ?? 0),
     status: (data.status as OrderStatus) ?? 'received',
     statusHistory: (data.statusHistory as Order['statusHistory']) ?? [],
     scheduledFor: typeof data.scheduledFor === 'string' ? data.scheduledFor : undefined,
+    isScheduled: typeof data.isScheduled === 'boolean' ? data.isScheduled : Boolean(data.scheduledFor),
     delivererId: typeof data.delivererId === 'string' ? data.delivererId : undefined,
+    printedAt: typeof data.printedAt === 'string' ? data.printedAt : undefined,
+    stockDeducted: Boolean(data.stockDeducted),
     notes: typeof data.notes === 'string' ? data.notes : undefined,
     createdAt: normalizeTimestamp(data.createdAt),
     updatedAt: normalizeTimestamp(data.updatedAt),
@@ -158,6 +186,7 @@ export interface CreateOrderInput {
   changeFor?: number;
   items: CartItem[];
   couponCode?: string;
+  loyaltyPointsToRedeem?: number;
   scheduledFor?: string;
   notes?: string;
   estimatedMinutes: number;
@@ -167,10 +196,17 @@ export interface ServerQuoteResponse {
   valid: boolean;
   subtotal: number;
   discount: number;
+  comboDiscount?: number;
+  promoDiscount?: number;
+  loyaltyDiscount?: number;
+  loyaltyPointsUsed?: number;
+  appliedComboIds?: string[];
+  appliedPromotionIds?: string[];
   deliveryFee: number;
   total: number;
   estimatedMinutes: number;
   appliedCouponCode?: string;
+  scheduledFor?: string;
   validatedItems: Order['items'];
   error?: string;
 }
@@ -179,13 +215,20 @@ async function computeFirestoreQuoteFallback(payload: {
   items: CartItem[];
   deliveryMode: DeliveryMode;
   neighborhood?: string;
+  paymentMethod?: PaymentMethod;
   couponCode?: string;
   scheduledFor?: string;
+  userId?: string;
+  loyaltyPointsToRedeem?: number;
 }): Promise<ServerQuoteResponse> {
-  const [productsSnap, settingsSnap] = await Promise.all([
-    getDocs(collection(db, 'products')),
-    getDoc(doc(db, 'storeSettings', 'public')),
-  ]);
+  const [productsSnap, settingsSnap, combosSnap, promosSnap, loyaltySettingsSnap] =
+    await Promise.all([
+      getDocs(collection(db, 'products')),
+      getDoc(doc(db, 'storeSettings', 'public')),
+      getDocs(query(collection(db, 'combos'), where('active', '==', true))).catch(() => null),
+      getDocs(query(collection(db, 'promotions'), where('active', '==', true))).catch(() => null),
+      getDoc(doc(db, 'loyaltySettings', 'default')).catch(() => null),
+    ]);
 
   const catalog: Product[] = productsSnap.empty
     ? SEED_PRODUCTS
@@ -194,7 +237,14 @@ async function computeFirestoreQuoteFallback(payload: {
     ? { ...businessConfig, ...(settingsSnap.data() as Partial<StoreSettings>) }
     : businessConfig;
 
-  if (!payload.scheduledFor) {
+  let normalizedScheduledFor: string | undefined;
+  if (payload.scheduledFor) {
+    const slotRes = validateScheduledSlot(payload.scheduledFor, settings, buildScheduledCountsBySlot([]));
+    if (!slotRes.valid) {
+      throw new Error(slotRes.reason || 'Horário de agendamento inválido.');
+    }
+    normalizedScheduledFor = slotRes.normalizedIso;
+  } else {
     const openCheck = isStoreCurrentlyOpen(settings);
     if (!openCheck.isOpen) {
       throw new Error(`Loja fechada no momento: ${openCheck.reason}.`);
@@ -205,6 +255,13 @@ async function computeFirestoreQuoteFallback(payload: {
   }
   if (payload.deliveryMode === 'pickup' && !settings.acceptPickup) {
     throw new Error('Retirada no balcão indisponível no momento.');
+  }
+  const allowedMethods =
+    Array.isArray(settings.paymentMethods) && settings.paymentMethods.length > 0
+      ? settings.paymentMethods
+      : (['pix', 'card_on_delivery', 'cash'] as PaymentMethod[]);
+  if (payload.paymentMethod && !allowedMethods.includes(payload.paymentMethod)) {
+    throw new Error('Forma de pagamento indisponível no momento.');
   }
 
   const validatedCartItems: CartItem[] = [];
@@ -263,20 +320,33 @@ async function computeFirestoreQuoteFallback(payload: {
       quantity: qty,
       unitPrice,
       lineTotal: Number((unitPrice * qty).toFixed(2)),
+      ...(clientItem.comboId ? { comboId: clientItem.comboId } : {}),
     });
   }
 
   let deliveryFee = 0;
   let estimatedMinutes = settings.estimatedMinutes;
   if (payload.deliveryMode === 'delivery') {
+    const activeZones = settings.deliveryZones.filter((z) => z.active);
     const zone = payload.neighborhood
-      ? settings.deliveryZones.find(
-          (z) =>
-            z.active && z.neighborhood.toLowerCase() === payload.neighborhood!.trim().toLowerCase()
+      ? activeZones.find(
+          (z) => z.neighborhood.toLowerCase() === payload.neighborhood!.trim().toLowerCase()
         )
       : undefined;
+    if (activeZones.length > 0 && payload.neighborhood && !zone) {
+      throw new Error('Bairro não atendido no momento. Escolha um bairro disponível para entrega.');
+    }
     deliveryFee = zone ? zone.fee : settings.deliveryFee;
     if (zone) estimatedMinutes = zone.estimatedMinutes;
+  }
+
+  const subtotal = Number(
+    validatedCartItems.reduce((acc, it) => acc + it.unitPrice * it.quantity, 0).toFixed(2)
+  );
+  if (subtotal < settings.minOrderValue) {
+    throw new Error(
+      `Pedido mínimo de R$ ${settings.minOrderValue.toFixed(2).replace('.', ',')} não atingido.`
+    );
   }
 
   let coupon: Coupon | null = null;
@@ -291,33 +361,70 @@ async function computeFirestoreQuoteFallback(payload: {
     if (coupon.expiresAt && new Date(coupon.expiresAt).getTime() < Date.now()) {
       throw new Error(`Cupom "${coupon.code}" expirado.`);
     }
+    if (subtotal < coupon.minOrderValue) {
+      throw new Error(
+        `O cupom ${coupon.code} exige pedido mínimo de R$ ${coupon.minOrderValue.toFixed(2).replace('.', ',')}.`
+      );
+    }
   }
 
-  const totals = calculateCartTotals(
-    validatedCartItems,
-    payload.deliveryMode,
-    deliveryFee,
-    coupon
-  );
-  if (totals.subtotal < settings.minOrderValue) {
-    throw new Error(
-      `Pedido mínimo de R$ ${settings.minOrderValue.toFixed(2).replace('.', ',')} não atingido.`
-    );
+  const combos: Combo[] = combosSnap
+    ? combosSnap.docs.map((d) => ({ ...(d.data() as Omit<Combo, 'id'>), id: d.id }))
+    : [];
+  const promotions: Promotion[] = promosSnap
+    ? promosSnap.docs.map((d) => ({ ...(d.data() as Omit<Promotion, 'id'>), id: d.id }))
+    : [];
+
+  const promoEval = evaluatePromotionsAndCombos({
+    items: validatedCartItems,
+    products: catalog,
+    combos,
+    promotions,
+    subtotal,
+    coupon,
+  });
+
+  let loyaltyDiscount = 0;
+  let loyaltyPointsUsed = 0;
+  const reqPoints = Math.floor(Number(payload.loyaltyPointsToRedeem) || 0);
+  if (reqPoints > 0 && payload.userId && !payload.userId.startsWith('guest_')) {
+    const loySettings: LoyaltySettings =
+      loyaltySettingsSnap && loyaltySettingsSnap.exists()
+        ? { ...DEFAULT_LOYALTY_SETTINGS, ...(loyaltySettingsSnap.data() as Partial<LoyaltySettings>) }
+        : DEFAULT_LOYALTY_SETTINGS;
+    let currentBalance = 0;
+    if (auth.currentUser && auth.currentUser.uid === payload.userId) {
+      const accSnap = await getDoc(doc(db, 'loyaltyAccounts', payload.userId)).catch(() => null);
+      currentBalance = accSnap && accSnap.exists() ? Number(accSnap.data().pointsBalance ?? 0) : 0;
+    }
+    const remaining = Math.max(0, Number((subtotal - promoEval.totalDiscount).toFixed(2)));
+    const redemption = calculatePointsRedemptionDiscount(reqPoints, currentBalance, remaining, loySettings);
+    if (!redemption.valid) {
+      throw new Error(redemption.reason || 'Resgate de pontos inválido.');
+    }
+    loyaltyDiscount = redemption.discount;
+    loyaltyPointsUsed = redemption.pointsUsed;
   }
-  if (coupon && totals.subtotal < coupon.minOrderValue) {
-    throw new Error(
-      `O cupom ${coupon.code} exige pedido mínimo de R$ ${coupon.minOrderValue.toFixed(2).replace('.', ',')}.`
-    );
-  }
+
+  const totalDiscount = Number(Math.min(subtotal, promoEval.totalDiscount + loyaltyDiscount).toFixed(2));
+  const finalDeliveryFee = payload.deliveryMode === 'delivery' ? deliveryFee : 0;
+  const total = Number(Math.max(0, subtotal - totalDiscount + finalDeliveryFee).toFixed(2));
 
   return {
     valid: true,
-    subtotal: totals.subtotal,
-    discount: totals.discount,
-    deliveryFee: totals.deliveryFee,
-    total: totals.total,
+    subtotal,
+    discount: totalDiscount,
+    comboDiscount: promoEval.comboDiscount,
+    promoDiscount: promoEval.promoDiscount,
+    loyaltyDiscount,
+    loyaltyPointsUsed,
+    appliedComboIds: promoEval.appliedComboIds,
+    appliedPromotionIds: promoEval.appliedPromotionIds,
+    appliedCouponCode: promoEval.appliedCouponCode,
+    deliveryFee: finalDeliveryFee,
+    total,
     estimatedMinutes,
-    appliedCouponCode: coupon && totals.discount > 0 ? coupon.code : undefined,
+    ...(normalizedScheduledFor ? { scheduledFor: normalizedScheduledFor } : {}),
     validatedItems: validatedOrderItems,
   };
 }
@@ -327,8 +434,11 @@ export const ordersService = {
     items: CartItem[];
     deliveryMode: DeliveryMode;
     neighborhood?: string;
+    paymentMethod?: PaymentMethod;
     couponCode?: string;
     scheduledFor?: string;
+    userId?: string;
+    loyaltyPointsToRedeem?: number;
   }): Promise<ServerQuoteResponse> {
     try {
       const response = await fetch(`${integrationsConfig.apiBaseUrl}/checkout/quote`, {
@@ -353,11 +463,7 @@ export const ordersService = {
       }
     } catch (err) {
       if (err instanceof Error && !err.message.includes('Failed to fetch')) {
-        // Business validation errors returned by server must propagate directly
-        if (
-          !err.message.includes('Unexpected token') &&
-          !err.message.includes('JSON')
-        ) {
+        if (!err.message.includes('Unexpected token') && !err.message.includes('JSON')) {
           throw err;
         }
       }
@@ -366,7 +472,9 @@ export const ordersService = {
     return computeFirestoreQuoteFallback(payload);
   },
 
-  async createOrder(input: CreateOrderInput): Promise<{ orderId: string; trackingCode: string; trackingToken: string }> {
+  async createOrder(
+    input: CreateOrderInput
+  ): Promise<{ orderId: string; trackingCode: string; trackingToken: string }> {
     const localIdempKey = `pizza_suas_idemp_done_${input.idempotencyKey}`;
     try {
       const cached = localStorage.getItem(localIdempKey);
@@ -377,7 +485,6 @@ export const ordersService = {
       // ignore
     }
 
-    // 1. Idempotência no Firestore apenas quando autenticado
     if (auth.currentUser) {
       try {
         const existingQuery = query(
@@ -401,14 +508,45 @@ export const ordersService = {
       }
     }
 
-    // 2. Validação server-side de preços, disponibilidade, cupom, taxa e horário
     const quote = await this.validateOrderOnServer({
       items: input.items,
       deliveryMode: input.deliveryMode,
       neighborhood: input.address?.neighborhood,
+      paymentMethod: input.paymentMethod,
       couponCode: input.couponCode,
       scheduledFor: input.scheduledFor,
+      userId: input.userId,
+      loyaltyPointsToRedeem: input.loyaltyPointsToRedeem,
     });
+
+    // Validação extra de saldo real no cliente autenticado antes de gravar o resgate
+    let verifiedLoyaltyAccountData: { pointsBalance: number; totalRedeemed: number } | null = null;
+    if ((quote.loyaltyPointsUsed ?? 0) > 0) {
+      if (!auth.currentUser?.emailVerified || input.userId.startsWith('guest_')) {
+        throw new Error('Faça login com e-mail verificado para resgatar pontos de fidelidade.');
+      }
+      const loyAccSnap = await getDoc(doc(db, 'loyaltyAccounts', input.userId));
+      if (!loyAccSnap.exists()) {
+        throw new Error('Você ainda não possui saldo de pontos disponível.');
+      }
+      const balance = Number(loyAccSnap.data().pointsBalance ?? 0);
+      if (balance < (quote.loyaltyPointsUsed ?? 0)) {
+        throw new Error('Saldo de pontos insuficiente para concluir este resgate.');
+      }
+      verifiedLoyaltyAccountData = {
+        pointsBalance: balance,
+        totalRedeemed: Number(loyAccSnap.data().totalRedeemed ?? 0),
+      };
+    }
+
+    if (
+      input.paymentMethod === 'cash' &&
+      typeof input.changeFor === 'number' &&
+      input.changeFor > 0 &&
+      input.changeFor < quote.total
+    ) {
+      throw new Error('O valor informado para troco deve ser maior ou igual ao total do pedido.');
+    }
 
     const safeIdempSuffix = input.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
     const orderId = safeIdempSuffix ? `ord_${safeIdempSuffix}` : createId('ord');
@@ -442,6 +580,7 @@ export const ordersService = {
       customerPhone: input.customerPhone.trim(),
       deliveryMode: input.deliveryMode,
       paymentMethod: input.paymentMethod,
+      paymentStatus: 'pending',
       items: quote.validatedItems,
       subtotal: quote.subtotal,
       discount: quote.discount,
@@ -453,6 +592,16 @@ export const ordersService = {
       updatedAt: serverTimestamp(),
     };
 
+    if ((quote.comboDiscount ?? 0) > 0) orderPayload.comboDiscount = quote.comboDiscount;
+    if ((quote.promoDiscount ?? 0) > 0) orderPayload.promoDiscount = quote.promoDiscount;
+    if ((quote.loyaltyDiscount ?? 0) > 0) orderPayload.loyaltyDiscount = quote.loyaltyDiscount;
+    if ((quote.loyaltyPointsUsed ?? 0) > 0) orderPayload.loyaltyPointsUsed = quote.loyaltyPointsUsed;
+    if (quote.appliedComboIds && quote.appliedComboIds.length > 0) {
+      orderPayload.appliedComboIds = quote.appliedComboIds;
+    }
+    if (quote.appliedPromotionIds && quote.appliedPromotionIds.length > 0) {
+      orderPayload.appliedPromotionIds = quote.appliedPromotionIds;
+    }
     if (input.deliveryMode === 'delivery' && input.address) {
       orderPayload.address = input.address;
     }
@@ -462,8 +611,10 @@ export const ordersService = {
     if (quote.appliedCouponCode) {
       orderPayload.couponCode = quote.appliedCouponCode;
     }
-    if (input.scheduledFor) {
-      orderPayload.scheduledFor = input.scheduledFor;
+    const finalScheduledFor = quote.scheduledFor || input.scheduledFor;
+    if (finalScheduledFor) {
+      orderPayload.scheduledFor = finalScheduledFor;
+      orderPayload.isScheduled = true;
     }
     if (input.notes?.trim()) {
       orderPayload.notes = input.notes.trim();
@@ -476,7 +627,7 @@ export const ordersService = {
       flavors: i.flavors,
     }));
 
-    const trackingPayload = {
+    const trackingPayload: Record<string, unknown> = {
       orderId,
       trackingCode,
       deliveryMode: input.deliveryMode,
@@ -485,6 +636,7 @@ export const ordersService = {
       statusHistory: trackingHistory,
       itemsSummary,
       total: quote.total,
+      ...(finalScheduledFor ? { scheduledFor: finalScheduledFor } : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -494,15 +646,56 @@ export const ordersService = {
       batch.set(doc(db, 'orders', orderId), orderPayload);
       batch.set(doc(db, 'orderTracking', trackingToken), trackingPayload);
 
-      if (quote.appliedCouponCode && auth.currentUser?.emailVerified) {
-        const couponRef = doc(db, 'coupons', quote.appliedCouponCode);
-        const couponSnap = await getDoc(couponRef);
-        if (couponSnap.exists()) {
-          const currentUsed = Number(couponSnap.data().usedCount ?? 0);
-          batch.update(couponRef, {
-            usedCount: currentUsed + 1,
-            updatedAt: serverTimestamp(),
-          });
+      if (verifiedLoyaltyAccountData && (quote.loyaltyPointsUsed ?? 0) > 0) {
+        const redeemPts = Number(quote.loyaltyPointsUsed);
+        batch.update(doc(db, 'loyaltyAccounts', input.userId), {
+          pointsBalance: verifiedLoyaltyAccountData.pointsBalance - redeemPts,
+          totalRedeemed: verifiedLoyaltyAccountData.totalRedeemed + redeemPts,
+          lastOrderId: orderId,
+          lastRedeemPoints: redeemPts,
+          updatedAt: serverTimestamp(),
+        });
+        const ledgerId = `red_${orderId.replace(/[^a-zA-Z0-9_-]/g, '')}`.slice(0, 128);
+        batch.set(doc(db, 'loyaltyLedger', ledgerId), {
+          userId: input.userId,
+          orderId,
+          points: -redeemPts,
+          type: 'redeem',
+          description: `Resgate no pedido ${trackingCode}`.slice(0, 160),
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      if (auth.currentUser?.emailVerified) {
+        if (quote.appliedCouponCode) {
+          const couponRef = doc(db, 'coupons', quote.appliedCouponCode);
+          const couponSnap = await getDoc(couponRef);
+          if (couponSnap.exists() && Number(couponSnap.data().usedCount ?? 0) < Number(couponSnap.data().maxUses ?? 0)) {
+            batch.update(couponRef, {
+              usedCount: Number(couponSnap.data().usedCount ?? 0) + 1,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        for (const cid of quote.appliedComboIds ?? []) {
+          const cRef = doc(db, 'combos', cid);
+          const cSnap = await getDoc(cRef);
+          if (cSnap.exists() && cSnap.data().active && Number(cSnap.data().usedCount ?? 0) < Number(cSnap.data().maxUses ?? 0)) {
+            batch.update(cRef, {
+              usedCount: Number(cSnap.data().usedCount ?? 0) + 1,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        for (const pid of quote.appliedPromotionIds ?? []) {
+          const pRef = doc(db, 'promotions', pid);
+          const pSnap = await getDoc(pRef);
+          if (pSnap.exists() && pSnap.data().active && Number(pSnap.data().usedCount ?? 0) < Number(pSnap.data().maxUses ?? 0)) {
+            batch.update(pRef, {
+              usedCount: Number(pSnap.data().usedCount ?? 0) + 1,
+              updatedAt: serverTimestamp(),
+            });
+          }
         }
       }
 
@@ -543,7 +736,7 @@ export const ordersService = {
     );
   },
 
-  subscribeAdminOrders(onData: (orders: Order[]) => void, maxRows = 100): Unsubscribe {
+  subscribeAdminOrders(onData: (orders: Order[]) => void, maxRows = 120): Unsubscribe {
     const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(maxRows));
     return onSnapshot(
       q,
@@ -630,6 +823,7 @@ export const ordersService = {
           statusHistory: (d.statusHistory as OrderTrackingPublic['statusHistory']) ?? [],
           itemsSummary: (d.itemsSummary as OrderTrackingPublic['itemsSummary']) ?? [],
           total: Number(d.total ?? 0),
+          scheduledFor: typeof d.scheduledFor === 'string' ? d.scheduledFor : undefined,
           createdAt: normalizeTimestamp(d.createdAt),
           updatedAt: normalizeTimestamp(d.updatedAt),
         });
@@ -645,10 +839,24 @@ export const ordersService = {
     order: Order;
     nextStatus: OrderStatus;
     actorUid: string;
+    actorEmail?: string;
     reason?: string;
     delivererId?: string;
+    inventoryDeductOn?: 'accepted' | 'preparing';
+    inventoryEnabled?: boolean;
+    loyaltyEnabled?: boolean;
   }): Promise<void> {
-    const { order, nextStatus, actorUid, reason, delivererId } = params;
+    const {
+      order,
+      nextStatus,
+      actorUid,
+      actorEmail,
+      reason,
+      delivererId,
+      inventoryDeductOn = 'accepted',
+      inventoryEnabled = true,
+      loyaltyEnabled = true,
+    } = params;
     if (!canTransitionOrderStatus(order.status, nextStatus)) {
       throw new Error(`Transição inválida de "${order.status}" para "${nextStatus}".`);
     }
@@ -680,6 +888,9 @@ export const ordersService = {
       if (delivererId !== undefined) {
         orderUpdate.delivererId = delivererId;
       }
+      if (inventoryEnabled && nextStatus === inventoryDeductOn) {
+        orderUpdate.stockDeducted = true;
+      }
 
       batch.update(doc(db, 'orders', order.id), orderUpdate);
       batch.update(doc(db, 'orderTracking', order.trackingToken), {
@@ -700,6 +911,29 @@ export const ordersService = {
 
       await batch.commit();
 
+      // Baixa automática de estoque (idempotente)
+      if (inventoryEnabled && nextStatus === inventoryDeductOn) {
+        await inventoryService
+          .applyOrderStockDeduction({ order, actorUid, actorEmail })
+          .catch(() => undefined);
+      }
+
+      // Estorno automático de estoque e fidelidade ao recusar ou cancelar
+      if (nextStatus === 'cancelled' || nextStatus === 'refused') {
+        if (inventoryEnabled) {
+          await inventoryService
+            .reverseOrderStockDeduction({ order, actorUid, actorEmail })
+            .catch(() => undefined);
+        }
+        await loyaltyService
+          .reversePointsForOrder({
+            userId: order.userId,
+            orderId: order.id,
+            trackingCode: order.trackingCode,
+          })
+          .catch(() => undefined);
+      }
+
       if (isOrderFinished(nextStatus)) {
         const finalizedOrder: Order = {
           ...order,
@@ -707,10 +941,72 @@ export const ordersService = {
           statusHistory: nextHistory,
           updatedAt: nowIso,
         };
-        await this.recordOrderInMonthlySummary(finalizedOrder);
+        await this.recordOrderInMonthlySummary(finalizedOrder).catch(() => undefined);
+
+        if (nextStatus === 'delivered' && loyaltyEnabled && !order.userId.startsWith('guest_')) {
+          const loySnap = await getDoc(doc(db, 'loyaltySettings', 'default')).catch(() => null);
+          const loySettings: LoyaltySettings =
+            loySnap && loySnap.exists()
+              ? { ...DEFAULT_LOYALTY_SETTINGS, ...(loySnap.data() as Partial<LoyaltySettings>) }
+              : DEFAULT_LOYALTY_SETTINGS;
+          const pts = calculatePointsEarned(order.total, loySettings);
+          if (pts > 0) {
+            await loyaltyService
+              .grantPointsForOrder({
+                userId: order.userId,
+                orderId: order.id,
+                points: pts,
+                description: `Pontos ganhos no pedido ${order.trackingCode}`,
+              })
+              .catch(() => undefined);
+          }
+        }
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `orders/${order.id}`);
+    }
+  },
+
+  async confirmOrderPayment(params: {
+    order: Order;
+    actorUid: string;
+    actorName: string;
+    recordInCash?: boolean;
+    sessionId?: string;
+  }): Promise<void> {
+    const { order, actorUid, actorName, recordInCash = true, sessionId } = params;
+    const nowIso = new Date().toISOString();
+    try {
+      await updateDoc(doc(db, 'orders', order.id), {
+        paymentStatus: 'paid',
+        paymentConfirmedAt: nowIso,
+        paymentConfirmedBy: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (recordInCash) {
+        await cashRegisterService
+          .recordConfirmedOrderPayment({
+            order: { ...order, paymentStatus: 'paid' },
+            actorUid,
+            actorName,
+            sessionId,
+          })
+          .catch(() => undefined);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `orders/${order.id}`);
+    }
+  },
+
+  async markOrderPrinted(orderId: string): Promise<void> {
+    try {
+      await updateDoc(doc(db, 'orders', orderId), {
+        printedAt: new Date().toISOString(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `orders/${orderId}`);
     }
   },
 

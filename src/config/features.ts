@@ -15,4 +15,10 @@ export const featuresConfig: FeaturesConfig = {
   advancedReports: true,
   promotions: true,
   multiFlavor: true,
+  kitchen: true,
+  inventory: true,
+  cashRegister: true,
+  printing: true,
+  assistant: true,
+  notifications: true,
 };

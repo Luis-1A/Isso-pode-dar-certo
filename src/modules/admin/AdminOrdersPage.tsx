@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
+  CalendarClock,
+  CheckCircle2,
   Printer,
   Search,
   MessageSquare,
@@ -18,25 +20,35 @@ import {
   type OrderAlertState,
 } from '../../services/notifications/orderAlertService';
 import {
+  buildOrderSlipData,
+  dispatchToLocalBridge,
+  printService,
+  type FormattedPrintSlip,
+} from '../../services/printing/printService';
+import {
   chatService,
   deliverersService,
-  loyaltyService,
 } from '../../services/optional/optionalModulesService';
 import { ALLOWED_ORDER_TRANSITIONS, ORDER_STATUS_LABELS } from '../../utils/pricing';
+import {
+  DEFAULT_INVENTORY_CONFIG,
+  DEFAULT_PRINTING_CONFIG,
+} from '../../config/siteCustomization';
 import {
   FINISHED_ORDER_RETENTION_DAYS,
   getOrderFinishedAtMs,
   getRemainingRetentionDays,
 } from '../../utils/orderRetention';
 import { formatCurrency, formatDateTime } from '../../utils/formatters';
-import { integrationsConfig } from '../../config/checkout';
 import type {
   Deliverer,
   Order,
   OrderChatMessage,
   OrderStatus,
   PaymentMethod,
+  PrintTemplate,
 } from '../../types/domain';
+import { OrderPrintSlip, triggerBrowserSlipPrint } from '../../components/printing/OrderPrintSlip';
 import { Card, Badge, type BadgeProps } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
@@ -46,6 +58,7 @@ import { Select } from '../../components/ui/Input';
 type OrderFilterId =
   | 'all'
   | 'received'
+  | 'scheduled'
   | 'preparing'
   | 'ready'
   | 'out_for_delivery'
@@ -70,7 +83,7 @@ const PAYMENT_LABELS: Record<PaymentMethod, string> = {
 };
 
 export function AdminOrdersPage() {
-  const { user } = useAuth();
+  const { user, staffProfile, hasPermission } = useAuth();
   const { settings, isModuleActive } = useStore();
   const { showToast } = useToast();
 
@@ -81,8 +94,6 @@ export function AdminOrdersPage() {
 
   const [statusFilter, setStatusFilter] = useState<OrderFilterId>('all');
   const [searchTerm, setSearchTerm] = useState('');
-
-  // Toda vez que o administrador entra em Pedidos, pede permissão primeiro para ativar o alarme
   const [alarmPromptOpen, setAlarmPromptOpen] = useState(true);
 
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
@@ -93,6 +104,9 @@ export function AdminOrdersPage() {
   } | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [confirmingPayId, setConfirmingPayId] = useState<string | null>(null);
+
+  const [activeSlip, setActiveSlip] = useState<FormattedPrintSlip | null>(null);
 
   const [alertState, setAlertState] = useState<OrderAlertState>(() =>
     orderAlertService.getState()
@@ -107,6 +121,12 @@ export function AdminOrdersPage() {
   const deliveryEnabled = isModuleActive('deliveryManagement');
   const chatEnabled = isModuleActive('customerChat');
   const loyaltyEnabled = isModuleActive('loyalty');
+  const inventoryEnabled = isModuleActive('inventory');
+  const printingEnabled = isModuleActive('printing');
+  const canConfirmPayment = hasPermission('cashRegister') || hasPermission('orders');
+
+  const printConfig = settings.printingConfig ?? DEFAULT_PRINTING_CONFIG;
+  const invConfig = settings.inventoryConfig ?? DEFAULT_INVENTORY_CONFIG;
 
   useEffect(() => {
     orderAlertService.resetSessionPermission();
@@ -117,6 +137,52 @@ export function AdminOrdersPage() {
       orderAlertService.resetSessionPermission();
     };
   }, []);
+
+  const triggerPrint = async (
+    order: Order,
+    template: PrintTemplate,
+    kind: 'auto' | 'manual'
+  ) => {
+    if (!user) return;
+    const slip = buildOrderSlipData(order, settings, template);
+    setActiveSlip(slip);
+
+    let status: 'printed' | 'failed' = 'printed';
+    let errorMessage: string | undefined;
+
+    if (printConfig.bridgeWebhookUrl) {
+      const bridgeRes = await dispatchToLocalBridge(
+        printConfig.bridgeWebhookUrl,
+        slip,
+        printConfig.paperWidth,
+        printConfig.copies
+      );
+      if (!bridgeRes.ok) {
+        status = 'failed';
+        errorMessage = bridgeRes.error;
+        if (kind === 'manual') triggerBrowserSlipPrint();
+      }
+    } else if (kind === 'manual' || printConfig.autoPrintOnNewOrder || printConfig.autoPrintOnAccept) {
+      triggerBrowserSlipPrint();
+    }
+
+    const res = await printService
+      .registerPrintJob({
+        order,
+        template,
+        kind,
+        copies: printConfig.copies,
+        paperWidth: printConfig.paperWidth,
+        actorUid: user.uid,
+        status,
+        errorMessage,
+      })
+      .catch(() => ({ created: false, jobId: '' }));
+
+    if (res.created) {
+      await ordersService.markOrderPrinted(order.id).catch(() => undefined);
+    }
+  };
 
   useEffect(() => {
     let isInitialSnapshot = true;
@@ -135,6 +201,13 @@ export function AdminOrdersPage() {
               ? '1 novo pedido aguardando atendimento'
               : `${count} novos pedidos aguardando atendimento`,
         });
+
+        if (printingEnabled && printConfig.autoPrintOnNewOrder) {
+          const newOrders = list.filter((o) => newlyReceivedIds.includes(o.id));
+          newOrders.forEach((o) => {
+            void triggerPrint(o, printConfig.defaultTemplate, 'auto');
+          });
+        }
       }
       isInitialSnapshot = false;
       setActiveOrders(list);
@@ -156,7 +229,7 @@ export function AdminOrdersPage() {
       unsubFinished();
       unsubDeliv();
     };
-  }, [deliveryEnabled]);
+  }, [deliveryEnabled, printingEnabled, printConfig.autoPrintOnNewOrder]);
 
   useEffect(() => {
     if (!selectedOrder) return;
@@ -168,7 +241,11 @@ export function AdminOrdersPage() {
       setSelectedOrder(null);
       return;
     }
-    if (fresh.status !== selectedOrder.status || fresh.updatedAt !== selectedOrder.updatedAt) {
+    if (
+      fresh.status !== selectedOrder.status ||
+      fresh.updatedAt !== selectedOrder.updatedAt ||
+      fresh.paymentStatus !== selectedOrder.paymentStatus
+    ) {
       setSelectedOrder(fresh);
     }
   }, [activeOrders, finishedOrders, selectedOrder]);
@@ -188,6 +265,7 @@ export function AdminOrdersPage() {
     const c = {
       all: activeOrders.length,
       received: 0,
+      scheduled: 0,
       preparing: 0,
       ready: 0,
       out_for_delivery: 0,
@@ -196,6 +274,7 @@ export function AdminOrdersPage() {
     };
 
     for (const o of activeOrders) {
+      if (o.scheduledFor) c.scheduled += 1;
       if (o.status === 'received') c.received += 1;
       else if (o.status === 'accepted' || o.status === 'preparing') c.preparing += 1;
       else if (o.status === 'ready') c.ready += 1;
@@ -226,6 +305,7 @@ export function AdminOrdersPage() {
 
     const filtered = source.filter((o) => {
       if (statusFilter === 'received' && o.status !== 'received') return false;
+      if (statusFilter === 'scheduled' && !o.scheduledFor) return false;
       if (
         statusFilter === 'preparing' &&
         o.status !== 'accepted' &&
@@ -319,6 +399,7 @@ export function AdminOrdersPage() {
         order,
         nextStatus,
         actorUid: user.uid,
+        actorEmail: user.email ?? undefined,
         reason:
           nextStatus === 'cancelled' || nextStatus === 'refused'
             ? (reasonOverride ?? cancelReason).trim() ||
@@ -330,18 +411,13 @@ export function AdminOrdersPage() {
           selectedOrder?.id === order.id && selectedDelivererId
             ? selectedDelivererId
             : order.delivererId,
+        inventoryDeductOn: invConfig.deductOnStatus,
+        inventoryEnabled,
+        loyaltyEnabled,
       });
 
-      if (nextStatus === 'delivered' && loyaltyEnabled) {
-        const points = Math.floor(order.total * integrationsConfig.loyaltyPointsPerReal);
-        if (points > 0) {
-          await loyaltyService.grantPointsForOrder({
-            userId: order.userId,
-            orderId: order.id,
-            points,
-            description: `Pedido ${order.trackingCode} concluído`,
-          });
-        }
+      if (nextStatus === 'accepted' && printingEnabled && printConfig.autoPrintOnAccept) {
+        void triggerPrint(order, printConfig.defaultTemplate, 'auto');
       }
 
       setCancelReason('');
@@ -361,6 +437,31 @@ export function AdminOrdersPage() {
     }
   };
 
+  const handleConfirmPayment = async (order: Order) => {
+    if (!user) return;
+    setConfirmingPayId(order.id);
+    try {
+      await ordersService.confirmOrderPayment({
+        order,
+        actorUid: user.uid,
+        actorName: staffProfile?.displayName || user.email || 'Operador',
+        recordInCash: isModuleActive('cashRegister'),
+      });
+      showToast({
+        tone: 'success',
+        title: `Pagamento do pedido ${order.trackingCode} confirmado`,
+      });
+    } catch (err) {
+      showToast({
+        tone: 'error',
+        title: 'Erro ao confirmar pagamento',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setConfirmingPayId(null);
+    }
+  };
+
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !selectedOrder || !chatInput.trim()) return;
@@ -376,6 +477,7 @@ export function AdminOrdersPage() {
   const filterItems: Array<{ id: OrderFilterId; label: string; count: number }> = [
     { id: 'all', label: 'Todos', count: counts.all },
     { id: 'received', label: 'Novos', count: counts.received },
+    { id: 'scheduled', label: 'Agendados', count: counts.scheduled },
     { id: 'preparing', label: 'Preparando', count: counts.preparing },
     { id: 'ready', label: 'Prontos', count: counts.ready },
     { id: 'out_for_delivery', label: 'Em entrega', count: counts.out_for_delivery },
@@ -389,7 +491,8 @@ export function AdminOrdersPage() {
 
   return (
     <div className="space-y-5">
-      {/* Cabeçalho limpo: Título + Pesquisa + Controle discreto de som */}
+      <OrderPrintSlip slip={activeSlip} paperWidth={printConfig.paperWidth} />
+
       <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold text-[#292524] dark:text-stone-100">
           Pedidos
@@ -412,20 +515,6 @@ export function AdminOrdersPage() {
             type="button"
             onClick={handleToggleSound}
             aria-pressed={alertState.enabled && alertState.sessionPermissionGranted}
-            aria-label={
-              hasPendingReceived
-                ? 'Alarme ativo até aceitar ou recusar pedidos'
-                : alertState.enabled
-                  ? 'Silenciar alarme de pedidos'
-                  : 'Ativar alarme de pedidos'
-            }
-            title={
-              hasPendingReceived
-                ? 'Aceite ou recuse todos os pedidos recebidos para desligar o alarme'
-                : alertState.enabled
-                  ? 'Alarme ativo'
-                  : 'Alarme silenciado'
-            }
             className={clsx(
               'inline-flex items-center gap-1.5 px-3 min-h-9 rounded-lg border text-xs font-medium transition-colors cursor-pointer shrink-0',
               alertState.enabled && alertState.sessionPermissionGranted
@@ -449,7 +538,6 @@ export function AdminOrdersPage() {
         </div>
       </div>
 
-      {/* Filtros simples em linha única compacta */}
       <div className="no-print overflow-x-auto">
         <Tabs
           items={filterItems}
@@ -458,7 +546,6 @@ export function AdminOrdersPage() {
         />
       </div>
 
-      {/* Aviso discreto quando houver novo pedido aguardando aceite/recusa */}
       {hasPendingReceived && (
         <div className="no-print rounded-lg border border-orange-200 dark:border-orange-900/60 bg-orange-50/70 dark:bg-orange-950/30 px-4 py-2.5 flex items-center justify-between gap-3 text-sm">
           <div className="flex items-center gap-2 min-w-0">
@@ -481,7 +568,6 @@ export function AdminOrdersPage() {
         </div>
       )}
 
-      {/* Listagem */}
       {loading ? (
         <div className="space-y-2">
           {Array.from({ length: 5 }).map((_, idx) => (
@@ -503,7 +589,6 @@ export function AdminOrdersPage() {
         />
       ) : (
         <>
-          {/* Tabela Desktop limpa */}
           <Card padding="none" className="hidden md:block overflow-hidden no-print">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
@@ -511,6 +596,7 @@ export function AdminOrdersPage() {
                   <th className="py-3 px-4 font-medium">Código</th>
                   <th className="py-3 px-4 font-medium">Cliente</th>
                   <th className="py-3 px-4 font-medium">Horário</th>
+                  <th className="py-3 px-4 font-medium">Pagamento</th>
                   <th className="py-3 px-4 font-medium text-right">Total</th>
                   <th className="py-3 px-4 font-medium">Status</th>
                   <th className="py-3 px-4 font-medium text-right">Ação</th>
@@ -524,16 +610,27 @@ export function AdminOrdersPage() {
                     className="hover:bg-[#F7F8FA] dark:hover:bg-stone-800/40 transition-colors cursor-pointer"
                   >
                     <td className="py-3.5 px-4 font-mono-tabular font-semibold text-xs text-[#292524] dark:text-stone-100">
-                      {order.trackingCode}
+                      <div>{order.trackingCode}</div>
+                      {order.scheduledFor && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-[#EA580C]">
+                          <CalendarClock className="w-3 h-3" />
+                          Agendado
+                        </span>
+                      )}
                     </td>
                     <td className="py-3.5 px-4 font-medium text-[#292524] dark:text-stone-100">
-                      <span className="truncate block max-w-[220px]">{order.customerName}</span>
+                      <span className="truncate block max-w-[200px]">{order.customerName}</span>
                     </td>
                     <td className="py-3.5 px-4 font-mono-tabular text-xs text-[#78716C]">
                       {new Date(order.createdAt).toLocaleTimeString('pt-BR', {
                         hour: '2-digit',
                         minute: '2-digit',
                       })}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <Badge tone={order.paymentStatus === 'paid' ? 'success' : 'warning'}>
+                        {order.paymentStatus === 'paid' ? 'Pago' : 'Pendente'}
+                      </Badge>
                     </td>
                     <td className="py-3.5 px-4 text-right font-mono-tabular font-semibold text-[#292524] dark:text-stone-100">
                       {formatCurrency(order.total)}
@@ -561,7 +658,6 @@ export function AdminOrdersPage() {
             </table>
           </Card>
 
-          {/* Lista Mobile compacta */}
           <Card
             padding="none"
             className="md:hidden overflow-hidden no-print divide-y divide-[#E7E5E4] dark:divide-stone-800"
@@ -577,12 +673,9 @@ export function AdminOrdersPage() {
                     <span className="font-mono-tabular text-xs font-bold text-[#292524] dark:text-stone-100">
                       {order.trackingCode}
                     </span>
-                    <span className="text-xs font-mono-tabular text-[#78716C]">
-                      {new Date(order.createdAt).toLocaleTimeString('pt-BR', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
+                    <Badge tone={order.paymentStatus === 'paid' ? 'success' : 'warning'}>
+                      {order.paymentStatus === 'paid' ? 'Pago' : 'Pendente'}
+                    </Badge>
                   </div>
                   <Badge tone={STATUS_BADGE_TONE[order.status]}>
                     {ORDER_STATUS_LABELS[order.status]}
@@ -621,13 +714,7 @@ export function AdminOrdersPage() {
         </>
       )}
 
-      {/* Permissão obrigatória ao entrar na tela de Pedidos */}
-      <Modal
-        open={alarmPromptOpen}
-        onClose={() => {}}
-        dismissible={false}
-        maxWidthClass="max-w-md"
-      >
+      <Modal open={alarmPromptOpen} onClose={() => {}} dismissible={false} maxWidthClass="max-w-md">
         <div className="p-6 space-y-5">
           <div className="flex items-start gap-3.5">
             <div className="w-10 h-10 rounded-lg bg-orange-50 dark:bg-orange-950/50 text-[#F97316] flex items-center justify-center shrink-0">
@@ -643,17 +730,13 @@ export function AdminOrdersPage() {
             </div>
           </div>
 
-          <Button
-            className="w-full"
-            onClick={() => void handleActivateAlarmPermission()}
-          >
+          <Button className="w-full" onClick={() => void handleActivateAlarmPermission()}>
             <Volume2 className="w-4 h-4" />
             Ativar alarme
           </Button>
         </div>
       </Modal>
 
-      {/* Modal de Detalhes completos do pedido */}
       <Modal
         open={Boolean(selectedOrder)}
         onClose={() => setSelectedOrder(null)}
@@ -668,10 +751,18 @@ export function AdminOrdersPage() {
         {selectedOrder && (
           <div className="p-5 sm:p-6 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#E7E5E4] dark:border-stone-800">
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={STATUS_BADGE_TONE[selectedOrder.status]}>
                   {ORDER_STATUS_LABELS[selectedOrder.status]}
                 </Badge>
+                <Badge tone={selectedOrder.paymentStatus === 'paid' ? 'success' : 'warning'}>
+                  {selectedOrder.paymentStatus === 'paid' ? 'Pagamento confirmado' : 'Pagamento pendente'}
+                </Badge>
+                {selectedOrder.scheduledFor && (
+                  <Badge tone="accent">
+                    Agendado: {formatDateTime(selectedOrder.scheduledFor)}
+                  </Badge>
+                )}
                 <span className="text-xs text-[#78716C] font-mono-tabular">
                   {selectedOrder.deliveryMode === 'delivery' ? 'Entrega' : 'Retirada no balcão'}
                   {(selectedOrder.status === 'delivered' ||
@@ -682,18 +773,48 @@ export function AdminOrdersPage() {
                     )})`}
                 </span>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => window.print()}
-                className="no-print"
-              >
-                <Printer className="w-4 h-4" />
-                Imprimir comanda
-              </Button>
+
+              <div className="no-print flex flex-wrap gap-1.5">
+                {printingEnabled ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void triggerPrint(selectedOrder, 'kitchen', 'manual')}
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Via Cozinha
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void triggerPrint(selectedOrder, 'customer', 'manual')}
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Via Cliente
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void triggerPrint(selectedOrder, 'cashier', 'manual')}
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Via Caixa
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => window.print()}
+                  >
+                    <Printer className="w-4 h-4" />
+                    Imprimir comanda
+                  </Button>
+                )}
+              </div>
             </div>
 
-            {/* Ação rápida quando o pedido aguarda aceite ou recusa (desliga o alarme ao responder) */}
             {selectedOrder.status === 'received' && (
               <div className="no-print rounded-lg border border-[#E7E5E4] dark:border-stone-800 bg-[#F7F8FA] dark:bg-stone-950/60 p-4 flex flex-wrap items-center justify-between gap-3">
                 <span className="text-sm font-medium text-[#292524] dark:text-stone-100">
@@ -719,6 +840,29 @@ export function AdminOrdersPage() {
                 </div>
               </div>
             )}
+
+            {canConfirmPayment &&
+              selectedOrder.paymentStatus !== 'paid' &&
+              !['cancelled', 'refused'].includes(selectedOrder.status) && (
+                <div className="no-print rounded-lg border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/20 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-xs">
+                    <p className="font-semibold text-[#292524] dark:text-stone-100">
+                      Confirmar recebimento ({PAYMENT_LABELS[selectedOrder.paymentMethod]})
+                    </p>
+                    <p className="text-[#78716C]">
+                      Atualiza o status financeiro para Pago e registra automaticamente no caixa aberto.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    loading={confirmingPayId === selectedOrder.id}
+                    onClick={() => void handleConfirmPayment(selectedOrder)}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    Confirmar pagamento
+                  </Button>
+                </div>
+              )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
               <div className="space-y-1">
@@ -913,7 +1057,6 @@ export function AdminOrdersPage() {
         )}
       </Modal>
 
-      {/* Modal de confirmação para ações irreversíveis */}
       <Modal
         open={Boolean(pendingIrreversible)}
         onClose={() => setPendingIrreversible(null)}
@@ -927,7 +1070,7 @@ export function AdminOrdersPage() {
         {pendingIrreversible && (
           <div className="p-6 space-y-4">
             <p className="text-sm text-[#78716C] dark:text-stone-300 leading-relaxed">
-              Esta ação é irreversível e moverá o pedido para a aba de Cancelados.
+              Esta ação é irreversível, estorna automaticamente pontos e insumos baixados, e move o pedido para Cancelados.
             </p>
             <div className="space-y-1.5">
               <label

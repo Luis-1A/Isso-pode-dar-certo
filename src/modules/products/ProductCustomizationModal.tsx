@@ -1,24 +1,28 @@
 import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import { Minus, Plus, Star, Check, Pizza } from 'lucide-react';
-import type { Product, Review } from '../../types/domain';
+import type { CartItem, Product, Review } from '../../types/domain';
 import { useStore } from '../../app/providers/StoreProvider';
 import { useCart } from '../../app/providers/CartProvider';
 import { useToast } from '../../app/providers/ToastProvider';
 import { calculateCustomizedUnitPrice } from '../../utils/pricing';
 import { formatCurrency } from '../../utils/formatters';
+import { popSpringTransition } from '../../customization/animations/presets';
 import { reviewsService } from '../../services/optional/optionalModulesService';
 import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
 
 export function ProductCustomizationModal({
   product,
+  editingItem = null,
   onClose,
 }: {
   product: Product | null;
+  editingItem?: CartItem | null;
   onClose: () => void;
 }) {
   const { products, features, isModuleActive } = useStore();
-  const { addItem, openDrawer } = useCart();
+  const { addItem, updateItemCustomization, openDrawer } = useCart();
   const { showToast } = useToast();
 
   const [sizeId, setSizeId] = useState('');
@@ -35,13 +39,34 @@ export function ProductCustomizationModal({
 
   useEffect(() => {
     if (!product) return;
-    const defaultSize = product.sizes[product.sizes.length - 1]?.id || product.sizes[0]?.id || 'm';
-    setSizeId(defaultSize);
-    setFlavorIds([product.id]);
-    setAddonCounts({});
-    setRemovedIngredients([]);
-    setNotes('');
-    setQuantity(1);
+
+    if (editingItem && editingItem.productId === product.id) {
+      const hasValidSize = product.sizes.some((s) => s.id === editingItem.customization.sizeId);
+      const fallbackSize = product.sizes[product.sizes.length - 1]?.id || product.sizes[0]?.id || 'm';
+      setSizeId(hasValidSize ? editingItem.customization.sizeId : fallbackSize);
+      setFlavorIds(
+        editingItem.customization.flavorIds.length > 0
+          ? editingItem.customization.flavorIds
+          : [product.id]
+      );
+      const initialAddons: Record<string, number> = {};
+      editingItem.customization.addons.forEach((a) => {
+        initialAddons[a.id] = a.quantity;
+      });
+      setAddonCounts(initialAddons);
+      setRemovedIngredients(editingItem.customization.removedIngredients ?? []);
+      setNotes(editingItem.customization.notes ?? '');
+      setQuantity(Math.max(1, editingItem.quantity));
+    } else {
+      const defaultSize = product.sizes[product.sizes.length - 1]?.id || product.sizes[0]?.id || 'm';
+      setSizeId(defaultSize);
+      setFlavorIds([product.id]);
+      setAddonCounts({});
+      setRemovedIngredients([]);
+      setNotes('');
+      setQuantity(1);
+    }
+
     setImgError(false);
 
     if (reviewsEnabled) {
@@ -50,7 +75,7 @@ export function ProductCustomizationModal({
     }
     setReviews([]);
     return undefined;
-  }, [product, reviewsEnabled]);
+  }, [product, editingItem, reviewsEnabled]);
 
   const compatibleFlavors = useMemo(() => {
     if (!product) return [];
@@ -82,6 +107,8 @@ export function ProductCustomizationModal({
   if (!product) return null;
 
   const isFullBleed = /\.(jpe?g|webp)(\?.*)?$/i.test(product.imageUrl);
+  const selectedSizeObj = product.sizes.find((s) => s.id === sizeId) ?? product.sizes[0];
+  const canConfirm = Boolean(product.available && selectedSizeObj);
 
   const toggleFlavor = (fid: string) => {
     if (fid === product.id) return;
@@ -100,31 +127,44 @@ export function ProductCustomizationModal({
     );
   };
 
-  const handleAdd = () => {
-    const sizeObj = product.sizes.find((s) => s.id === sizeId) ?? product.sizes[0];
-    addItem({
+  const handleConfirm = () => {
+    if (!selectedSizeObj || !product.available) return;
+    const payload = {
       productId: product.id,
       productName: product.name,
       imageUrl: product.imageUrl,
       quantity,
       unitPrice,
       customization: {
-        sizeId: sizeObj.id,
-        sizeLabel: sizeObj.label,
+        sizeId: selectedSizeObj.id,
+        sizeLabel: selectedSizeObj.label,
         flavorIds,
         flavorNames: selectedFlavorProducts.map((f) => f.name),
         addons: selectedAddons,
         removedIngredients,
         notes: notes.trim(),
       },
-    });
+    };
+
+    if (editingItem) {
+      updateItemCustomization(editingItem.itemKey, payload);
+      showToast({
+        tone: 'success',
+        title: 'Item atualizado na sacola',
+        description: `${quantity}x ${product.name} (${selectedSizeObj.label})`,
+      });
+      onClose();
+      openDrawer();
+      return;
+    }
+
+    addItem(payload);
     showToast({
       tone: 'success',
-      title: 'Item adicionado à sacola',
-      description: `${quantity}x ${product.name} (${sizeObj.label})`,
+      title: 'Adicionado à sacola',
+      description: `${quantity}x ${product.name} (${selectedSizeObj.label})`,
     });
     onClose();
-    openDrawer();
   };
 
   const avgRating =
@@ -132,12 +172,24 @@ export function ProductCustomizationModal({
       ? (reviews.reduce((acc, r) => acc + r.rating, 0) / reviews.length).toFixed(1)
       : null;
 
+  const summaryParts = [
+    `${quantity}x`,
+    selectedSizeObj?.label,
+    selectedFlavorProducts.length > 1
+      ? selectedFlavorProducts.map((f) => f.name).join(' + ')
+      : product.name,
+    selectedAddons.length > 0
+      ? `${selectedAddons.reduce((acc, a) => acc + a.quantity, 0)} adicional(is)`
+      : null,
+    removedIngredients.length > 0 ? `sem ${removedIngredients.length} item(ns)` : null,
+  ].filter(Boolean);
+
   return (
     <Modal open={Boolean(product)} onClose={onClose} maxWidthClass="max-w-3xl">
       <div className="grid grid-cols-1 md:grid-cols-12">
         {/* Coluna da imagem */}
         <div
-          className={`md:col-span-5 bg-[#FFF7ED] dark:bg-stone-800/80 flex flex-col items-center justify-center border-b md:border-b-0 md:border-r border-stone-200 dark:border-stone-800 ${
+          className={`md:col-span-5 bg-[var(--color-cream,#FFF7ED)] dark:bg-stone-800/80 flex flex-col items-center justify-center border-b md:border-b-0 md:border-r border-stone-200 dark:border-stone-800 ${
             isFullBleed ? 'overflow-hidden' : 'p-6'
           }`}
         >
@@ -149,12 +201,12 @@ export function ProductCustomizationModal({
               onError={() => setImgError(true)}
               className={
                 isFullBleed
-                  ? 'w-full h-full min-h-[220px] object-cover'
+                  ? 'w-full h-full min-h-[220px] max-h-[340px] md:max-h-none object-cover'
                   : 'w-56 h-56 object-contain'
               }
             />
           ) : (
-            <Pizza className="w-20 h-20 text-[#F97316] my-10" />
+            <Pizza className="w-20 h-20 text-[var(--color-primary,#F97316)] my-10" />
           )}
           {reviewsEnabled && avgRating && (
             <div className="p-3 text-center">
@@ -168,8 +220,13 @@ export function ProductCustomizationModal({
         </div>
 
         {/* Coluna de personalização */}
-        <div className="md:col-span-7 p-6 space-y-5">
+        <div className="md:col-span-7 p-5 sm:p-6 space-y-5">
           <div>
+            {editingItem && (
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-primary,#F97316)] mb-1">
+                Editando item da sacola
+              </p>
+            )}
             <h2 className="font-display text-2xl font-bold text-[#292524] dark:text-stone-100">
               {product.name}
             </h2>
@@ -181,7 +238,7 @@ export function ProductCustomizationModal({
           {/* Tamanhos / Opções */}
           <div className="space-y-2">
             <span className="text-xs font-semibold text-[#292524] dark:text-stone-300">
-              Escolha a opção
+              Escolha o tamanho ou opção
             </span>
             <div
               className={`grid gap-2 ${
@@ -189,7 +246,7 @@ export function ProductCustomizationModal({
                   ? 'grid-cols-1'
                   : product.sizes.length === 2
                     ? 'grid-cols-2'
-                    : 'grid-cols-3'
+                    : 'grid-cols-2 sm:grid-cols-3'
               }`}
             >
               {product.sizes.map((size) => {
@@ -199,13 +256,16 @@ export function ProductCustomizationModal({
                     key={size.id}
                     type="button"
                     onClick={() => setSizeId(size.id)}
-                    className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                    className={`p-3 min-h-11 rounded-lg border text-left transition-colors cursor-pointer ${
                       selected
-                        ? 'border-[#F97316] bg-[#FFF7ED] dark:bg-orange-950/40 text-[#292524] dark:text-orange-100'
+                        ? 'border-[var(--color-primary,#F97316)] bg-[var(--color-cream,#FFF7ED)] dark:bg-orange-950/40 text-[#292524] dark:text-orange-100'
                         : 'border-stone-200 dark:border-stone-700 hover:border-stone-300'
                     }`}
                   >
-                    <span className="block text-xs font-semibold">{size.label}</span>
+                    <span className="flex items-center justify-between gap-1 text-xs font-semibold">
+                      <span>{size.label}</span>
+                      {selected && <Check className="w-3.5 h-3.5 text-[var(--color-primary,#F97316)]" />}
+                    </span>
                     {size.weight && (
                       <span className="block text-[11px] text-[#78716C]">{size.weight}</span>
                     )}
@@ -221,7 +281,7 @@ export function ProductCustomizationModal({
           {/* Múltiplos sabores */}
           {multiFlavorEnabled && compatibleFlavors.length > 1 && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[#292524] dark:text-stone-300">
                   Combinar sabores (até {product.maxFlavors})
                 </span>
@@ -229,7 +289,7 @@ export function ProductCustomizationModal({
                   Regra: {product.flavorPricingRule === 'average' ? 'média dos sabores' : 'maior valor'}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
                 {compatibleFlavors.map((flavor) => {
                   const isBase = flavor.id === product.id;
                   const checked = flavorIds.includes(flavor.id);
@@ -241,13 +301,16 @@ export function ProductCustomizationModal({
                       type="button"
                       disabled={isBase}
                       onClick={() => toggleFlavor(flavor.id)}
-                      className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs transition-colors cursor-pointer ${
+                      className={`flex items-center justify-between px-3 py-2.5 min-h-10 rounded-lg border text-xs transition-colors cursor-pointer disabled:cursor-default ${
                         checked
-                          ? 'border-[#F97316] bg-[#FFF7ED] dark:bg-orange-950/30 text-[#292524] dark:text-stone-100'
-                          : 'border-stone-200 dark:border-stone-700 text-[#78716C] dark:text-stone-400'
+                          ? 'border-[var(--color-primary,#F97316)] bg-[var(--color-cream,#FFF7ED)] dark:bg-orange-950/30 text-[#292524] dark:text-stone-100'
+                          : 'border-stone-200 dark:border-stone-700 text-[#78716C] dark:text-stone-400 hover:border-stone-300'
                       }`}
                     >
-                      <span className="truncate font-medium">{flavor.name}</span>
+                      <span className="truncate font-medium flex items-center gap-1.5">
+                        {checked && <Check className="w-3 h-3 text-[var(--color-primary,#F97316)] shrink-0" />}
+                        {flavor.name}
+                      </span>
                       <span className="font-mono-tabular ml-2 shrink-0">
                         {formatCurrency(flavorPrice)}
                       </span>
@@ -270,9 +333,9 @@ export function ProductCustomizationModal({
                   return (
                     <div
                       key={addon.id}
-                      className="flex items-center justify-between px-3 py-2 text-xs"
+                      className="flex items-center justify-between px-3 py-2.5 text-xs gap-2"
                     >
-                      <div>
+                      <div className="min-w-0">
                         <span className="font-medium text-[#292524] dark:text-stone-200">
                           {addon.name}
                         </span>
@@ -280,7 +343,7 @@ export function ProductCustomizationModal({
                           +{formatCurrency(addon.price)}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
                           onClick={() =>
@@ -289,12 +352,13 @@ export function ProductCustomizationModal({
                               [addon.id]: Math.max(0, (p[addon.id] ?? 0) - 1),
                             }))
                           }
-                          className="w-6 h-6 rounded border border-stone-300 dark:border-stone-700 flex items-center justify-center cursor-pointer"
+                          disabled={qty <= 0}
+                          className="w-8 h-8 rounded-md border border-stone-300 dark:border-stone-700 flex items-center justify-center cursor-pointer disabled:opacity-35"
                           aria-label={`Remover ${addon.name}`}
                         >
-                          <Minus className="w-3 h-3" />
+                          <Minus className="w-3.5 h-3.5" />
                         </button>
-                        <span className="w-4 text-center font-mono-tabular">{qty}</span>
+                        <span className="w-5 text-center font-mono-tabular font-semibold">{qty}</span>
                         <button
                           type="button"
                           onClick={() =>
@@ -303,10 +367,11 @@ export function ProductCustomizationModal({
                               [addon.id]: Math.min(addon.maxQty, (p[addon.id] ?? 0) + 1),
                             }))
                           }
-                          className="w-6 h-6 rounded border border-stone-300 dark:border-stone-700 flex items-center justify-center cursor-pointer"
+                          disabled={qty >= addon.maxQty}
+                          className="w-8 h-8 rounded-md border border-stone-300 dark:border-stone-700 flex items-center justify-center cursor-pointer disabled:opacity-35"
                           aria-label={`Adicionar ${addon.name}`}
                         >
-                          <Plus className="w-3 h-3" />
+                          <Plus className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
@@ -330,9 +395,9 @@ export function ProductCustomizationModal({
                       key={ing}
                       type="button"
                       onClick={() => toggleIngredient(ing)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-9 rounded-md border text-xs transition-colors cursor-pointer ${
                         active
-                          ? 'border-[#DC4938] bg-[#FFF7ED] dark:bg-orange-950/30 text-[#DC4938] dark:text-orange-200'
+                          ? 'border-[var(--color-secondary,#DC4938)] bg-[var(--color-cream,#FFF7ED)] dark:bg-orange-950/30 text-[var(--color-secondary,#DC4938)] dark:text-orange-200'
                           : 'border-stone-200 dark:border-stone-700 text-[#78716C] dark:text-stone-400'
                       }`}
                     >
@@ -355,7 +420,7 @@ export function ProductCustomizationModal({
               onChange={(e) => setNotes(e.target.value.slice(0, 300))}
               rows={2}
               placeholder="Ex.: massa bem assada, cortar em 8 pedaços..."
-              className="w-full rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-3 py-2 text-xs text-[#292524] dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-orange-500/25"
+              className="w-full rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-3 py-2 text-xs text-[#292524] dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary,#F97316)]/25"
             />
           </div>
 
@@ -379,32 +444,47 @@ export function ProductCustomizationModal({
             </div>
           )}
 
-          {/* Rodapé da ação */}
-          <div className="pt-3 border-t border-stone-200/80 dark:border-stone-800 flex items-center justify-between gap-4">
-            <div className="inline-flex items-center border border-stone-200 dark:border-stone-700 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                className="p-2 text-[#78716C] hover:text-[#292524] cursor-pointer"
-                aria-label="Diminuir quantidade"
-              >
-                <Minus className="w-4 h-4" />
-              </button>
-              <span className="px-3 text-sm font-semibold font-mono-tabular">{quantity}</span>
-              <button
-                type="button"
-                onClick={() => setQuantity((q) => Math.min(20, q + 1))}
-                className="p-2 text-[#78716C] hover:text-[#292524] cursor-pointer"
-                aria-label="Aumentar quantidade"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            </div>
+          {/* Resumo ao vivo + Rodapé da ação */}
+          <div className="pt-3 border-t border-stone-200/80 dark:border-stone-800 space-y-3">
+            <p className="text-xs text-[#78716C] dark:text-stone-400 truncate">
+              Resumo: <span className="font-medium text-[#292524] dark:text-stone-200">{summaryParts.join(' · ')}</span>
+            </p>
+            <div className="flex items-center justify-between gap-3">
+              <div className="inline-flex items-center border border-stone-200 dark:border-stone-700 rounded-lg shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                  disabled={quantity <= 1}
+                  className="p-2.5 min-h-11 min-w-10 flex items-center justify-center text-[#78716C] hover:text-[#292524] cursor-pointer disabled:opacity-35"
+                  aria-label="Diminuir quantidade"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <span className="px-3 text-sm font-semibold font-mono-tabular">{quantity}</span>
+                <button
+                  type="button"
+                  onClick={() => setQuantity((q) => Math.min(20, q + 1))}
+                  disabled={quantity >= 20}
+                  className="p-2.5 min-h-11 min-w-10 flex items-center justify-center text-[#78716C] hover:text-[#292524] cursor-pointer disabled:opacity-35"
+                  aria-label="Aumentar quantidade"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
 
-            <Button size="lg" onClick={handleAdd} className="flex-1">
-              <span>Adicionar</span>
-              <span className="font-mono-tabular">{formatCurrency(unitPrice * quantity)}</span>
-            </Button>
+              <Button size="lg" onClick={handleConfirm} disabled={!canConfirm} className="flex-1 justify-between">
+                <span>{editingItem ? 'Salvar alterações' : 'Adicionar à sacola'}</span>
+                <motion.span
+                  key={unitPrice * quantity}
+                  initial={{ scale: 1.08 }}
+                  animate={{ scale: 1 }}
+                  transition={popSpringTransition}
+                  className="font-mono-tabular"
+                >
+                  {formatCurrency(unitPrice * quantity)}
+                </motion.span>
+              </Button>
+            </div>
           </div>
         </div>
       </div>

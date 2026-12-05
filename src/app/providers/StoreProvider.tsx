@@ -5,6 +5,7 @@ import { evaluateModuleRegistry } from '../../core/modules/registry';
 import { productsService } from '../../services/products/productsService';
 import { settingsService } from '../../services/settings/settingsService';
 import { useTheme } from '../../customization/themes/ThemeProvider';
+import { isSafeAssetUrl, normalizeStoreSettings } from '../../schemas/siteCustomization';
 import type { Category, Product, StoreSettings } from '../../types/domain';
 import type { ModuleDiagnostic, ModuleId } from '../../types/modules';
 import { SEED_CATEGORIES, SEED_PRODUCTS } from '../../services/seed/initialCatalog';
@@ -25,10 +26,12 @@ const StoreContext = createContext<StoreContextValue | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [categories, setCategories] = useState<Category[]>(SEED_CATEGORIES);
   const [products, setProducts] = useState<Product[]>(SEED_PRODUCTS);
-  const [settings, setSettings] = useState<StoreSettings>(businessConfig);
+  const [settings, setSettings] = useState<StoreSettings>(() =>
+    normalizeStoreSettings(businessConfig, businessConfig)
+  );
   const [features, setFeatures] = useState<FeaturesConfig>(featuresConfig);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
-  const { setBrandColors } = useTheme();
+  const { applyCustomizationTokens } = useTheme();
 
   useEffect(() => {
     const unsubCats = productsService.subscribeCategories((cats) => {
@@ -40,8 +43,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
     const unsubSettings = settingsService.subscribePublicSettings((s) => {
       setSettings(s);
-      if (s.primaryColor && s.secondaryColor) {
-        setBrandColors(s.primaryColor, s.secondaryColor);
+      if (s.featureFlags) {
+        setFeatures({ ...featuresConfig, ...s.featureFlags });
+      }
+      applyCustomizationTokens({
+        primaryColor: s.primaryColor,
+        secondaryColor: s.secondaryColor,
+        themeId: s.themeId,
+      });
+
+      if (typeof document !== 'undefined') {
+        document.title = `${s.storeName} — Cardápio Online`;
+        if (s.faviconUrl && isSafeAssetUrl(s.faviconUrl, false)) {
+          let iconLink = document.querySelector("link[rel='icon']") as HTMLLinkElement | null;
+          if (!iconLink) {
+            iconLink = document.createElement('link');
+            iconLink.rel = 'icon';
+            document.head.appendChild(iconLink);
+          }
+          iconLink.href = s.faviconUrl;
+        }
       }
     });
 
@@ -57,7 +78,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const isModuleActive = (moduleId: ModuleId) => Boolean(moduleDiagnostics[moduleId]?.active);
 
   const setLocalFeaturePreview = (key: keyof FeaturesConfig, value: boolean) => {
-    setFeatures((prev) => ({ ...prev, [key]: value }));
+    setFeatures((prev) => {
+      const next = { ...prev, [key]: value };
+      setSettings((curr) => ({ ...curr, featureFlags: next }));
+      return next;
+    });
   };
 
   return (

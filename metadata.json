@@ -1,5 +1,8 @@
 {
   "name": "Pizza Yashima",
   "description": "Sistema modular de pedidos, personalização e gerenciamento para pizzarias com arquitetura independente por cliente.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

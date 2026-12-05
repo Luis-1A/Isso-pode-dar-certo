@@ -1,10 +1,14 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { useAuth } from '../../app/providers/AuthProvider';
 import { useStore } from '../../app/providers/StoreProvider';
-import type { ModuleId } from '../../types/modules';
+import { useCart } from '../../app/providers/CartProvider';
+import type { AdminPermission, ModuleId } from '../../types/modules';
 import { StoreHeader } from '../../components/layout/StoreHeader';
 import { StoreFooter } from '../../components/layout/StoreFooter';
 import { CartDrawer } from '../../modules/cart/CartDrawer';
+import { ProductCustomizationModal } from '../../modules/products/ProductCustomizationModal';
+import { AssistantWidget } from '../../modules/storefront/AssistantWidget';
 import { LoadingState, EmptyState } from '../../components/ui/Feedback';
 
 const StorefrontPage = lazy(() =>
@@ -28,14 +32,25 @@ const AdminDashboardPage = lazy(() =>
 const AdminOrdersPage = lazy(() =>
   import('../../modules/admin/AdminOrdersPage').then((m) => ({ default: m.AdminOrdersPage }))
 );
+const AdminKdsPage = lazy(() =>
+  import('../../modules/admin/AdminKdsPage').then((m) => ({ default: m.AdminKdsPage }))
+);
 const AdminProductsPage = lazy(() =>
   import('../../modules/admin/AdminProductsPage').then((m) => ({ default: m.AdminProductsPage }))
+);
+const AdminInventoryPage = lazy(() =>
+  import('../../modules/admin/AdminInventoryPage').then((m) => ({ default: m.AdminInventoryPage }))
 );
 const AdminCustomersPage = lazy(() =>
   import('../../modules/admin/AdminCustomersPage').then((m) => ({ default: m.AdminCustomersPage }))
 );
-const AdminCouponsPage = lazy(() =>
-  import('../../modules/admin/AdminCouponsPage').then((m) => ({ default: m.AdminCouponsPage }))
+const AdminPromotionsPage = lazy(() =>
+  import('../../modules/admin/AdminPromotionsPage').then((m) => ({ default: m.AdminPromotionsPage }))
+);
+const AdminCashRegisterPage = lazy(() =>
+  import('../../modules/admin/AdminCashRegisterPage').then((m) => ({
+    default: m.AdminCashRegisterPage,
+  }))
 );
 const AdminDeliverersPage = lazy(() =>
   import('../../modules/admin/AdminDeliverersPage').then((m) => ({ default: m.AdminDeliverersPage }))
@@ -43,8 +58,24 @@ const AdminDeliverersPage = lazy(() =>
 const AdminReportsPage = lazy(() =>
   import('../../modules/admin/AdminReportsPage').then((m) => ({ default: m.AdminReportsPage }))
 );
+const AdminLoyaltyPage = lazy(() =>
+  import('../../modules/admin/AdminLoyaltyPage').then((m) => ({ default: m.AdminLoyaltyPage }))
+);
+const AdminStaffPage = lazy(() =>
+  import('../../modules/admin/AdminStaffPage').then((m) => ({ default: m.AdminStaffPage }))
+);
+const AdminNotificationsPage = lazy(() =>
+  import('../../modules/admin/AdminNotificationsPage').then((m) => ({
+    default: m.AdminNotificationsPage,
+  }))
+);
 const AdminSettingsPage = lazy(() =>
   import('../../modules/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage }))
+);
+const AdminSiteCustomizerPage = lazy(() =>
+  import('../../modules/admin/AdminSiteCustomizerPage').then((m) => ({
+    default: m.AdminSiteCustomizerPage,
+  }))
 );
 
 function ModuleRouteGuard({
@@ -68,14 +99,48 @@ function ModuleRouteGuard({
   return <>{children}</>;
 }
 
+function PermissionRouteGuard({
+  permission,
+  children,
+}: {
+  permission: AdminPermission;
+  children: React.ReactNode;
+}) {
+  const { hasPermission } = useAuth();
+  if (!hasPermission(permission)) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-14">
+        <EmptyState
+          title="Acesso restrito"
+          description="Seu perfil de acesso não possui permissão para visualizar este módulo."
+        />
+      </div>
+    );
+  }
+  return <>{children}</>;
+}
+
 function PublicShell({ children }: { children: React.ReactNode }) {
-  const { isModuleActive } = useStore();
+  const { isModuleActive, products } = useStore();
+  const { editingItem, closeItemEditor } = useCart();
+  const editingProduct = editingItem
+    ? products.find((p) => p.id === editingItem.productId && p.active) ?? null
+    : null;
+
   return (
     <div className="min-h-screen flex flex-col">
       <StoreHeader />
       <main className="flex-1">{children}</main>
       <StoreFooter />
       {isModuleActive('cart') && <CartDrawer />}
+      {isModuleActive('cart') && (
+        <ProductCustomizationModal
+          product={editingProduct}
+          editingItem={editingItem}
+          onClose={closeItemEditor}
+        />
+      )}
+      {isModuleActive('assistant') && <AssistantWidget />}
     </div>
   );
 }
@@ -136,12 +201,31 @@ export function AppRouter() {
 
           {/* Painel Administrativo */}
           <Route path="/admin" element={<AdminLayout />}>
-            <Route index element={<AdminDashboardPage />} />
+            <Route
+              index
+              element={
+                <PermissionRouteGuard permission="dashboard">
+                  <AdminDashboardPage />
+                </PermissionRouteGuard>
+              }
+            />
             <Route
               path="pedidos"
               element={
                 <ModuleRouteGuard moduleId="orders">
-                  <AdminOrdersPage />
+                  <PermissionRouteGuard permission="orders">
+                    <AdminOrdersPage />
+                  </PermissionRouteGuard>
+                </ModuleRouteGuard>
+              }
+            />
+            <Route
+              path="cozinha"
+              element={
+                <ModuleRouteGuard moduleId="kitchen">
+                  <PermissionRouteGuard permission="kitchen">
+                    <AdminKdsPage />
+                  </PermissionRouteGuard>
                 </ModuleRouteGuard>
               }
             />
@@ -149,7 +233,19 @@ export function AppRouter() {
               path="produtos"
               element={
                 <ModuleRouteGuard moduleId="products">
-                  <AdminProductsPage />
+                  <PermissionRouteGuard permission="products">
+                    <AdminProductsPage />
+                  </PermissionRouteGuard>
+                </ModuleRouteGuard>
+              }
+            />
+            <Route
+              path="estoque"
+              element={
+                <ModuleRouteGuard moduleId="inventory">
+                  <PermissionRouteGuard permission="inventory">
+                    <AdminInventoryPage />
+                  </PermissionRouteGuard>
                 </ModuleRouteGuard>
               }
             />
@@ -157,7 +253,19 @@ export function AppRouter() {
               path="clientes"
               element={
                 <ModuleRouteGuard moduleId="customers">
-                  <AdminCustomersPage />
+                  <PermissionRouteGuard permission="customers">
+                    <AdminCustomersPage />
+                  </PermissionRouteGuard>
+                </ModuleRouteGuard>
+              }
+            />
+            <Route
+              path="promocoes"
+              element={
+                <ModuleRouteGuard moduleId="promotions">
+                  <PermissionRouteGuard permission="promotions">
+                    <AdminPromotionsPage />
+                  </PermissionRouteGuard>
                 </ModuleRouteGuard>
               }
             />
@@ -165,7 +273,19 @@ export function AppRouter() {
               path="cupons"
               element={
                 <ModuleRouteGuard moduleId="coupons">
-                  <AdminCouponsPage />
+                  <PermissionRouteGuard permission="promotions">
+                    <AdminPromotionsPage />
+                  </PermissionRouteGuard>
+                </ModuleRouteGuard>
+              }
+            />
+            <Route
+              path="caixa"
+              element={
+                <ModuleRouteGuard moduleId="cashRegister">
+                  <PermissionRouteGuard permission="cashRegister">
+                    <AdminCashRegisterPage />
+                  </PermissionRouteGuard>
                 </ModuleRouteGuard>
               }
             />
@@ -173,7 +293,9 @@ export function AppRouter() {
               path="entregadores"
               element={
                 <ModuleRouteGuard moduleId="deliveryManagement">
-                  <AdminDeliverersPage />
+                  <PermissionRouteGuard permission="deliverers">
+                    <AdminDeliverersPage />
+                  </PermissionRouteGuard>
                 </ModuleRouteGuard>
               }
             />
@@ -181,7 +303,49 @@ export function AppRouter() {
               path="relatorios"
               element={
                 <ModuleRouteGuard moduleId="advancedReports">
-                  <AdminReportsPage />
+                  <PermissionRouteGuard permission="reports">
+                    <AdminReportsPage />
+                  </PermissionRouteGuard>
+                </ModuleRouteGuard>
+              }
+            />
+            <Route
+              path="fidelidade"
+              element={
+                <ModuleRouteGuard moduleId="loyalty">
+                  <PermissionRouteGuard permission="loyalty">
+                    <AdminLoyaltyPage />
+                  </PermissionRouteGuard>
+                </ModuleRouteGuard>
+              }
+            />
+            <Route
+              path="funcionarios"
+              element={
+                <ModuleRouteGuard moduleId="staffPermissions">
+                  <PermissionRouteGuard permission="staff">
+                    <AdminStaffPage />
+                  </PermissionRouteGuard>
+                </ModuleRouteGuard>
+              }
+            />
+            <Route
+              path="notificacoes"
+              element={
+                <ModuleRouteGuard moduleId="notifications">
+                  <PermissionRouteGuard permission="notifications">
+                    <AdminNotificationsPage />
+                  </PermissionRouteGuard>
+                </ModuleRouteGuard>
+              }
+            />
+            <Route
+              path="personalizar"
+              element={
+                <ModuleRouteGuard moduleId="settings">
+                  <PermissionRouteGuard permission="customizer">
+                    <AdminSiteCustomizerPage />
+                  </PermissionRouteGuard>
                 </ModuleRouteGuard>
               }
             />
@@ -189,7 +353,9 @@ export function AppRouter() {
               path="configuracoes"
               element={
                 <ModuleRouteGuard moduleId="settings">
-                  <AdminSettingsPage />
+                  <PermissionRouteGuard permission="settings">
+                    <AdminSettingsPage />
+                  </PermissionRouteGuard>
                 </ModuleRouteGuard>
               }
             />

@@ -21,6 +21,6 @@ export const brandConfig: BrandConfig = {
   iconUrl: '/images/pizzaSuasIcon.svg',
   contactEmail: 'contato@pizzasuas.exemplo',
   instagramHandle: '@pizzasuas.demo',
-  whatsappNumber: '5511900000000',
+  whatsappNumber: '5500900000000',
   isDemoBrand: true,
 };

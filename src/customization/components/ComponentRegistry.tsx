@@ -5,6 +5,7 @@ export interface ProductCardContractProps {
   product: Product;
   categoryName: string;
   onSelect: (product: Product) => void;
+  onQuickAdd?: (product: Product) => void;
 }
 
 export interface CustomizationRegistry {

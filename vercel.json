@@ -5,7 +5,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!api/).*)",
+      "source": "/((?!api/|audio/|images/|assets/).*)",
       "destination": "/index.html"
     }
   ]

@@ -8,7 +8,8 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
 }
 
 export function Input({ label, error, hint, className, id, ...props }: InputProps) {
-  const inputId = id || (label ? label.toLowerCase().replace(/\s+/g, '-') : undefined);
+  const generatedId = React.useId();
+  const inputId = id || generatedId;
   return (
     <div className="space-y-1.5">
       {label && (
@@ -42,7 +43,8 @@ export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElemen
 }
 
 export function Select({ label, error, hint, options, className, id, ...props }: SelectProps) {
-  const selectId = id || (label ? label.toLowerCase().replace(/\s+/g, '-') : undefined);
+  const generatedId = React.useId();
+  const selectId = id || generatedId;
   return (
     <div className="space-y-1.5">
       {label && (
@@ -81,7 +83,8 @@ export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextArea
 }
 
 export function Textarea({ label, error, hint, className, id, ...props }: TextareaProps) {
-  const textareaId = id || (label ? label.toLowerCase().replace(/\s+/g, '-') : undefined);
+  const generatedId = React.useId();
+  const textareaId = id || generatedId;
   return (
     <div className="space-y-1.5">
       {label && (

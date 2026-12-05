@@ -105,7 +105,7 @@ class OrderAlertService {
   private knownOrderIds = new Set<string>();
   private checkedFile = false;
   private fileExists = true;
-  private unlockAttached = false;
+  private shouldKeepPlayingLoop = false;
 
   constructor() {
     const prefs = loadPreferences();
@@ -156,6 +156,7 @@ class OrderAlertService {
       el.addEventListener('ended', () => {
         if (this.state.pendingReceivedCount > 0 && this.state.sessionPermissionGranted) {
           el.currentTime = 0;
+          el.muted = false;
           void el.play().catch((err) => this.handlePlayError(err, false));
           return;
         }
@@ -163,7 +164,7 @@ class OrderAlertService {
       });
 
       el.addEventListener('pause', () => {
-        if (this.state.isPlaying) {
+        if (!this.shouldKeepPlayingLoop && this.state.isPlaying) {
           this.setState({ isPlaying: false });
         }
       });
@@ -171,6 +172,7 @@ class OrderAlertService {
       el.addEventListener('error', () => {
         const mediaError = el.error;
         this.fileExists = false;
+        this.shouldKeepPlayingLoop = false;
         this.setState({
           isPlaying: false,
           availability: mediaError?.code === 4 ? 'unsupported' : 'missing',
@@ -223,86 +225,60 @@ class OrderAlertService {
     }
   }
 
-  attachUnlockListeners(): () => void {
-    if (typeof window === 'undefined' || this.unlockAttached) {
-      return () => {};
-    }
-
-    this.unlockAttached = true;
-    const handleFirstInteraction = () => {
-      void this.unlockFromInteraction();
-      window.removeEventListener('pointerdown', handleFirstInteraction);
-      window.removeEventListener('keydown', handleFirstInteraction);
-      this.unlockAttached = false;
-    };
-
-    window.addEventListener('pointerdown', handleFirstInteraction, { once: true, passive: true });
-    window.addEventListener('keydown', handleFirstInteraction, { once: true, passive: true });
-
-    return () => {
-      window.removeEventListener('pointerdown', handleFirstInteraction);
-      window.removeEventListener('keydown', handleFirstInteraction);
-      this.unlockAttached = false;
-    };
-  }
-
-  async unlockFromInteraction(): Promise<void> {
-    const exists = await this.verifyAudioFile();
-    if (!exists) return;
-
-    const el = this.ensureAudioElement();
-    if (!el) return;
-
-    try {
-      const prevMuted = el.muted;
-      el.muted = true;
-      await el.play();
-      el.pause();
-      el.currentTime = 0;
-      el.muted = prevMuted;
-      this.setState({ availability: 'ready', statusMessage: null });
-    } catch (err) {
-      this.handlePlayError(err, true);
-    }
-  }
-
   /**
-   * Concede permissão explícita na entrada da Central de Pedidos e inicia o toque em loop
-   * caso já existam pedidos aguardando aceite ou recusa (`received`).
+   * Concede permissão explícita na entrada da Central de Pedidos.
+   * IMPORTANTE: chama `el.play()` SINCRONAMENTE dentro do clique do usuário
+   * (sem `await` antes) para desbloquear reprodução automática no Chrome Android/iOS.
    */
   async grantSessionPermission(): Promise<boolean> {
     this.setState({ sessionPermissionGranted: true, enabled: true });
     savePreferences({ enabled: true, volume: this.state.volume });
 
-    const exists = await this.verifyAudioFile();
-    if (!exists) return false;
+    // Verificação em segundo plano para diagnóstico sem quebrar o gesto do usuário
+    void this.verifyAudioFile();
+
+    if (!this.fileExists) return false;
 
     const el = this.ensureAudioElement();
     if (!el) return false;
 
-    if (this.state.pendingReceivedCount > 0) {
-      return this.playLoop();
-    }
+    const shouldRingNow = this.state.pendingReceivedCount > 0;
+    this.shouldKeepPlayingLoop = shouldRingNow;
 
     try {
-      const prevMuted = el.muted;
-      el.muted = true;
-      await el.play();
-      el.pause();
+      el.volume = this.state.volume;
+      el.loop = true;
       el.currentTime = 0;
-      el.muted = prevMuted;
-      this.setState({ availability: 'ready', statusMessage: null });
+      el.muted = !shouldRingNow;
+
+      await el.play();
+
+      // Verifica novamente após o await caso um pedido tenha chegado durante o play()
+      if (this.state.pendingReceivedCount > 0 || shouldRingNow) {
+        this.shouldKeepPlayingLoop = true;
+        el.muted = false;
+        this.setState({ isPlaying: true, availability: 'ready', statusMessage: null });
+      } else {
+        el.pause();
+        el.currentTime = 0;
+        el.muted = false;
+        this.setState({ isPlaying: false, availability: 'ready', statusMessage: null });
+      }
       return true;
     } catch (err) {
-      this.handlePlayError(err, true);
+      this.shouldKeepPlayingLoop = false;
+      el.muted = false;
+      this.handlePlayError(err, !shouldRingNow);
       return false;
     }
   }
 
   /**
-   * Reinicia a permissão de sessão ao entrar ou sair da Central de Pedidos.
+   * Reinicia a permissão de sessão ao entrar ou sair da Central de Pedidos,
+   * preservando o elemento HTMLAudioElement para manter confiabilidade.
    */
   resetSessionPermission(): void {
+    this.shouldKeepPlayingLoop = false;
     this.stopAudioElement();
     this.setState({
       sessionPermissionGranted: false,
@@ -323,6 +299,7 @@ class OrderAlertService {
     }
     savePreferences({ enabled, volume: this.state.volume });
     if (!enabled) {
+      this.shouldKeepPlayingLoop = false;
       this.stopAudioElement();
     }
     this.setState({ enabled, isPlaying: enabled ? this.state.isPlaying : false });
@@ -348,15 +325,18 @@ class OrderAlertService {
     if (!forceForTest && this.state.pendingReceivedCount > 0) {
       return false;
     }
+    this.shouldKeepPlayingLoop = false;
     this.stopAudioElement();
     return true;
   }
 
   private stopAudioElement(): void {
+    this.shouldKeepPlayingLoop = false;
     if (this.audio) {
       try {
         this.audio.pause();
         this.audio.currentTime = 0;
+        this.audio.muted = false;
       } catch {
         // ignore
       }
@@ -368,6 +348,9 @@ class OrderAlertService {
 
   private handlePlayError(err: unknown, silentUnlock = false): void {
     const name = err instanceof Error ? err.name : '';
+    if (name === 'AbortError') {
+      return;
+    }
     if (name === 'NotAllowedError') {
       this.setState({
         isPlaying: false,
@@ -398,46 +381,56 @@ class OrderAlertService {
   }
 
   private async playLoop(): Promise<boolean> {
-    const exists = await this.verifyAudioFile();
-    if (!exists) return false;
+    if (!this.fileExists) return false;
 
     const el = this.ensureAudioElement();
     if (!el) return false;
 
     if (this.state.isPlaying) {
+      el.muted = false;
+      el.volume = this.state.volume;
       return true;
     }
 
+    this.shouldKeepPlayingLoop = true;
     try {
-      el.pause();
-      el.currentTime = 0;
+      el.muted = false;
       el.volume = this.state.volume;
       el.loop = true;
+      el.currentTime = 0;
       await el.play();
       this.setState({ isPlaying: true, availability: 'ready', statusMessage: null });
       return true;
     } catch (err) {
+      this.shouldKeepPlayingLoop = false;
       this.handlePlayError(err, false);
       return false;
     }
   }
 
   /**
-   * Teste manual acionado em Configurações (não altera fila real e toca uma única vez).
+   * Teste manual acionado em Configurações (chama el.play() sincronamente no clique).
    */
   async testPlay(): Promise<boolean> {
-    const exists = await this.verifyAudioFile();
-    if (!exists) return false;
+    const verifyPromise = this.verifyAudioFile();
+    if (!this.fileExists) return false;
 
     const el = this.ensureAudioElement();
     if (!el) return false;
 
+    this.shouldKeepPlayingLoop = false;
     try {
       el.pause();
       el.currentTime = 0;
+      el.muted = false;
       el.volume = this.state.volume;
       el.loop = false;
       await el.play();
+      const exists = await verifyPromise;
+      if (!exists) {
+        this.stopAudioElement();
+        return false;
+      }
       this.setState({ isPlaying: true, availability: 'ready', statusMessage: null });
       return true;
     } catch (err) {
@@ -480,6 +473,7 @@ class OrderAlertService {
    * Reinicia apenas o estado em memória (útil para testes unitários).
    */
   resetForTests(): void {
+    this.shouldKeepPlayingLoop = false;
     this.stopAudioElement();
     this.knownOrderIds.clear();
     this.checkedFile = false;

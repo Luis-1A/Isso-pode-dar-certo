@@ -59,7 +59,7 @@ export function toMonthKey(dateInput: string | Date = new Date()): string {
   const safeDate = Number.isNaN(date.getTime()) ? new Date() : date;
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Sao_Paulo',
+      timeZone: 'Etc/GMT+3',
       year: 'numeric',
       month: '2-digit',
     }).formatToParts(safeDate);

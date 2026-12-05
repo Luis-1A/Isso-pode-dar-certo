@@ -2,6 +2,8 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computeAuthoritativeQuote, type QuoteInputPayload } from './src/services/checkout/quoteEngine';
+import validateSiteHandler from './api/site/validate';
+import assistantHandler from './api/assistant/chat';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,6 +26,14 @@ async function createServer() {
       console.error('Erro em /api/checkout/quote:', err);
       res.status(500).json({ valid: false, error: 'Erro interno ao validar o pedido.' });
     }
+  });
+
+  app.post('/api/site/validate', async (req, res) => {
+    await validateSiteHandler(req, res);
+  });
+
+  app.post('/api/assistant/chat', async (req, res) => {
+    await assistantHandler(req, res);
   });
 
   if (process.env.NODE_ENV !== 'production') {

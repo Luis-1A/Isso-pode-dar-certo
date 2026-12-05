@@ -14,7 +14,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase/client';
 import { OperationType, handleFirestoreError } from '../../core/errors/firestoreError';
-import type { Deliverer, LoyaltyLedgerEntry, OrderChatMessage, Review } from '../../types/domain';
+import type { Deliverer, OrderChatMessage, Review } from '../../types/domain';
 import { createId } from '../../utils/formatters';
 
 export const reviewsService = {
@@ -147,36 +147,4 @@ export const deliverersService = {
   },
 };
 
-export const loyaltyService = {
-  subscribeUserLedger(userId: string, onData: (entries: LoyaltyLedgerEntry[]) => void): Unsubscribe {
-    const q = query(
-      collection(db, 'loyaltyLedger'),
-      where('userId', '==', userId),
-      orderBy('createdAt', 'desc'),
-      limit(30)
-    );
-    return onSnapshot(
-      q,
-      (snap) => {
-        onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LoyaltyLedgerEntry, 'id'>) })));
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'loyaltyLedger')
-    );
-  },
-
-  async grantPointsForOrder(input: { userId: string; orderId: string; points: number; description: string }): Promise<void> {
-    const entryId = createId('loy');
-    try {
-      await setDoc(doc(db, 'loyaltyLedger', entryId), {
-        userId: input.userId,
-        orderId: input.orderId,
-        points: input.points,
-        type: 'earn',
-        description: input.description,
-        createdAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `loyaltyLedger/${entryId}`);
-    }
-  },
-};
+export { loyaltyService } from '../loyalty/loyaltyService';
