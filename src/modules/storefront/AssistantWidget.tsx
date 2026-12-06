@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { MessageCircle, Send, Sparkles, X } from 'lucide-react';
+import { MessageCircle, Send, ShoppingCart, Sparkles, X } from 'lucide-react';
 import { useStore } from '../../app/providers/StoreProvider';
 import { integrationsConfig } from '../../config/checkout';
 import { popSpringTransition } from '../../customization/animations/presets';
@@ -19,6 +20,7 @@ const SUGGESTED_PROMPTS = [
 
 export function AssistantWidget() {
   const { settings } = useStore();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -101,6 +103,11 @@ export function AssistantWidget() {
     }
   };
 
+  const goToCheckout = () => {
+    setOpen(false);
+    navigate('/checkout');
+  };
+
   return (
     <div className="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-40 no-print">
       <AnimatePresence>
@@ -178,6 +185,17 @@ export function AssistantWidget() {
                   ))}
                 </div>
               )}
+
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={goToCheckout}
+                  className="w-full flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary,#F97316)] hover:bg-[var(--color-primary-hover,#EA580C)] text-white text-xs font-semibold px-3 py-2.5 cursor-pointer transition-colors"
+                >
+                  <ShoppingCart className="w-4 h-4" />
+                  Ir para o checkout
+                </button>
+              </div>
 
               <div ref={listEndRef} />
             </div>
