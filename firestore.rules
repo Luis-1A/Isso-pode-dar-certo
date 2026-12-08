@@ -1180,10 +1180,9 @@ service cloud.firestore {
       allow get: if isValidId(settingId) && (settingId == 'public' || isManagerOrOwner());
       allow list: if isManagerOrOwner();
       allow create: if isManagerOrOwner() && isValidId(settingId) && settingId == 'public' &&
-        isValidStoreSettings(incoming()) && incoming().updatedAt == request.time;
+        isValidStoreSettings(incoming()); // sem == request.time: o carimbo de servidor em lote/transacao pode diferir do horario da requisicao e negava a gravacao com papel valido
       allow update: if isManagerOrOwner() && isValidId(settingId) && settingId == 'public' &&
         isValidStoreSettings(incoming()) &&
-        incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'storeName', 'tagline', 'phone', 'whatsapp', 'address',
           'locationNote', 'contactEmail', 'instagramHandle',
@@ -1205,12 +1204,10 @@ service cloud.firestore {
       allow list: if isManagerOrOwner();
       allow create: if isManagerOrOwner() && isValidId(draftId) && draftId == 'main' &&
         isValidSiteDraft(incoming()) &&
-        incoming().updatedByUid == request.auth.uid &&
-        incoming().updatedAt == request.time;
+        incoming().updatedByUid == request.auth.uid;
       allow update: if isManagerOrOwner() && isValidId(draftId) && draftId == 'main' &&
         isValidSiteDraft(incoming()) &&
         incoming().updatedByUid == request.auth.uid &&
-        incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'status', 'baseVersion', 'settings', 'changeNote',
           'updatedByUid', 'updatedByEmail', 'updatedAt'
@@ -1223,8 +1220,7 @@ service cloud.firestore {
       allow list: if isManagerOrOwner();
       allow create: if isManagerOrOwner() && isValidId(versionId) &&
         isValidSiteVersion(incoming()) &&
-        incoming().publishedByUid == request.auth.uid &&
-        incoming().publishedAt == request.time;
+        incoming().publishedByUid == request.auth.uid;
       allow update, delete: if false;
     }
 
@@ -1232,8 +1228,7 @@ service cloud.firestore {
       allow get: if isManagerOrOwner() && isValidId(logId);
       allow list: if isManagerOrOwner();
       allow create: if isActiveStaff() && isValidId(logId) && isValidAuditLog(incoming()) &&
-        incoming().actorUid == request.auth.uid &&
-        incoming().createdAt == request.time;
+        incoming().actorUid == request.auth.uid;
       allow update, delete: if false;
     }
 
