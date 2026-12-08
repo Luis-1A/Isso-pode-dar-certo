@@ -1,11 +1,11 @@
 import type { DeliveryZone, OpeningHour, PaymentMethod, StoreSettings } from '../types/domain';
-import { featuresConfig } from './features';
+import { featuresConfig } from './features.js';
 import {
   DEFAULT_HOME_PAGE_CONFIG,
   DEFAULT_INVENTORY_CONFIG,
   DEFAULT_PRINTING_CONFIG,
   DEFAULT_SCHEDULING_CONFIG,
-} from './siteCustomization';
+} from './siteCustomization.js';
 
 export const defaultOpeningHours: OpeningHour[] = [
   { dayOfWeek: 0, label: 'Domingo', openTime: '18:00', closeTime: '23:30', closed: false },

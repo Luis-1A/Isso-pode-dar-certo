@@ -14,7 +14,7 @@ Cada estabelecimento deve operar de forma **100% isolada**, sem compartilhar rep
    - Habilitar **Authentication** (provedor Google).
    - Criar banco **Cloud Firestore**.
    - Configurar as credenciais da nova instalação nas variáveis de ambiente (ver `.env.example`).
-   - Atualizar o email do administrador inicial em `firestore.rules` (`isSuperAdmin()`) e `src/app/providers/AuthProvider.tsx`.
+   - Criar o registro do administrador inicial na coleção `admins` do Firestore (documento com o UID do usuário no Authentication, `role: "owner"`, `active: true`). A autorização do painel vem sempre desse registro — nenhum e-mail é embutido no código nem nas regras.
    - Publicar `firestore.rules` no novo projeto Firebase.
 3. **Configurar ambiente e versão**:
    - Criar `.env` a partir de `.env.example` definindo `VITE_BASE_VERSION=1.0.0` e `VITE_CLIENT_VERSION=1.0.0`.

@@ -1,11 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { GoogleGenAI } from '@google/genai';
-import { businessConfig } from '../../src/config/business';
-import { SEED_CATEGORIES, SEED_COUPONS, SEED_PRODUCTS } from '../../src/services/seed/initialCatalog';
+import { businessConfig } from '../../src/config/business.js';
+import { SEED_CATEGORIES, SEED_COUPONS, SEED_PRODUCTS } from '../../src/services/seed/initialCatalog.js';
 import {
   fetchFirestoreCollectionRest,
   fetchFirestoreDocRest,
-} from '../../src/services/checkout/quoteEngine';
+} from '../../src/services/checkout/quoteEngine.js';
 import type { Category, Combo, Coupon, Product, Promotion, StoreSettings } from '../../src/types/domain';
 
 interface AssistantMessageInput {

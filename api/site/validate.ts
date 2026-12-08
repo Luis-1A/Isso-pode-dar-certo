@@ -1,9 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { businessConfig } from '../../src/config/business';
-import { validateSiteCustomizationForPublish } from '../../src/schemas/siteCustomization';
+import { businessConfig } from '../../src/config/business.js';
+import { validateSiteCustomizationForPublish } from '../../src/schemas/siteCustomization.js';
 import type { StoreSettings } from '../../src/types/domain';
-
-const AUTHORIZED_ADMIN_EMAIL = 'luisfernandosantossilva1940@gmail.com';
 
 function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
   res.statusCode = statusCode;
@@ -72,41 +70,41 @@ export async function verifyAdminIdToken(
       };
     }
 
-    if (email !== AUTHORIZED_ADMIN_EMAIL) {
-      const projectId =
-        process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '';
-      const dbId =
-        process.env.FIREBASE_DATABASE_ID || process.env.VITE_FIREBASE_DATABASE_ID || '(default)';
-      let authorizedRole = false;
-      if (projectId) {
-        try {
-          const docRes = await fetch(
-            `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${encodeURIComponent(dbId)}/documents/admins/${user.localId}`,
-            { headers: { Authorization: `Bearer ${idToken}` } }
-          );
-          if (docRes.ok) {
-            const adminDoc = (await docRes.json()) as {
-              fields?: {
-                active?: { booleanValue?: boolean };
-                role?: { stringValue?: string };
-              };
+    // A autorização vem sempre do documento admins/{uid} no Firestore
+    // (role + active). Nenhum e-mail é tratado de forma especial no código.
+    const projectId =
+      process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '';
+    const dbId =
+      process.env.FIREBASE_DATABASE_ID || process.env.VITE_FIREBASE_DATABASE_ID || '(default)';
+    let authorizedRole = false;
+    if (projectId) {
+      try {
+        const docRes = await fetch(
+          `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${encodeURIComponent(dbId)}/documents/admins/${user.localId}`,
+          { headers: { Authorization: `Bearer ${idToken}` } }
+        );
+        if (docRes.ok) {
+          const adminDoc = (await docRes.json()) as {
+            fields?: {
+              active?: { booleanValue?: boolean };
+              role?: { stringValue?: string };
             };
-            const isActive = adminDoc.fields?.active?.booleanValue === true;
-            const role = adminDoc.fields?.role?.stringValue ?? '';
-            authorizedRole = isActive && ['owner', 'manager', 'admin'].includes(role);
-          }
-        } catch {
-          authorizedRole = false;
+          };
+          const isActive = adminDoc.fields?.active?.booleanValue === true;
+          const role = adminDoc.fields?.role?.stringValue ?? '';
+          authorizedRole = isActive && ['owner', 'manager', 'admin'].includes(role);
         }
+      } catch {
+        authorizedRole = false;
       }
+    }
 
-      if (!authorizedRole) {
-        return {
-          ok: false,
-          status: 403,
-          error: 'Permissão negada: apenas proprietário ou gerente autorizado pode validar publicações.',
-        };
-      }
+    if (!authorizedRole) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Permissão negada: apenas proprietário ou gerente autorizado pode validar publicações.',
+      };
     }
     return { ok: true, uid: user.localId, email };
   } catch {

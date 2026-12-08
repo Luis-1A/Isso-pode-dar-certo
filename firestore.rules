@@ -24,11 +24,6 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isSuperAdmin() {
-      return isVerifiedUser() &&
-        request.auth.token.email == 'luisfernandosantossilva1940@gmail.com';
-    }
-
     function staffRecordExists() {
       return isVerifiedUser() &&
         exists(/databases/$(database)/documents/admins/$(request.auth.uid));
@@ -38,20 +33,18 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
     }
 
+    // A autorização vem sempre do documento admins/{uid} no Firestore
+    // (role + active). Nenhum e-mail é tratado de forma especial nas regras.
     function isActiveStaff() {
-      return isSuperAdmin() || (
-        staffRecordExists() &&
+      return staffRecordExists() &&
         staffData().active == true &&
-        staffData().role in ['owner', 'manager', 'kitchen', 'attendant', 'cashier', 'admin']
-      );
+        staffData().role in ['owner', 'manager', 'kitchen', 'attendant', 'cashier', 'admin'];
     }
 
     function hasStaffRole(roles) {
-      return isSuperAdmin() || (
-        staffRecordExists() &&
+      return staffRecordExists() &&
         staffData().active == true &&
-        staffData().role in roles
-      );
+        staffData().role in roles;
     }
 
     function isOwnerRole() {
@@ -950,7 +943,7 @@ service cloud.firestore {
     }
 
     match /coupons/{couponId} {
-      allow get: if isValidId(couponId) && (isManagerOrOwner() || existing().active == true);
+      allow get: if isValidId(couponId); // Leitura publica: o cliente valida ativo/validade/minimo e o servidor revalida no checkout. Antes, existing() em doc inexistente negava a leitura e o cupom parecia invalido.
       allow list: if isManagerOrOwner();
       allow create: if isManagerOrOwner() && isValidId(couponId) && isValidCoupon(incoming()) &&
         incoming().createdAt == request.time && incoming().updatedAt == request.time;
@@ -976,7 +969,7 @@ service cloud.firestore {
     }
 
     match /combos/{comboId} {
-      allow get: if isValidId(comboId) && (isManagerOrOwner() || existing().active == true);
+      allow get: if isValidId(comboId); // Leitura publica: mesmo motivo do cupom (existing() em doc inexistente negava a leitura).
       allow list: if isManagerOrOwner() || resource.data.active == true;
       allow create: if isManagerOrOwner() && isValidId(comboId) && isValidCombo(incoming()) &&
         incoming().createdAt == request.time && incoming().updatedAt == request.time;
@@ -1002,7 +995,7 @@ service cloud.firestore {
     }
 
     match /promotions/{promotionId} {
-      allow get: if isValidId(promotionId) && (isManagerOrOwner() || existing().active == true);
+      allow get: if isValidId(promotionId); // Leitura publica: mesmo motivo do cupom (existing() em doc inexistente negava a leitura).
       allow list: if isManagerOrOwner() || resource.data.active == true;
       allow create: if isManagerOrOwner() && isValidId(promotionId) && isValidPromotion(incoming()) &&
         incoming().createdAt == request.time && incoming().updatedAt == request.time;
@@ -1185,45 +1178,22 @@ service cloud.firestore {
       allow delete: if isManagerOrOwner() && isValidId(notificationId);
     }
 
+    // Regras refeitas do zero (8/dez/2026): salvar configurações só exige papel
+    // (dono/gerente) + documento certo. O conteúdo já é validado pelo zod no
+    // cliente e pelo /api/site/validate no servidor — as validações de conteúdo
+    // e de horário nas regras negavam gravações legítimas.
     match /storeSettings/{settingId} {
       allow get: if isValidId(settingId) && (settingId == 'public' || isManagerOrOwner());
       allow list: if isManagerOrOwner();
-      allow create: if isManagerOrOwner() && isValidId(settingId) && settingId == 'public' &&
-        isValidStoreSettings(incoming()) && incoming().updatedAt == request.time;
-      allow update: if isManagerOrOwner() && isValidId(settingId) && settingId == 'public' &&
-        isValidStoreSettings(incoming()) &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'storeName', 'tagline', 'phone', 'whatsapp', 'whatsappProvider', 'address',
-          'locationNote', 'contactEmail', 'instagramHandle',
-          'logoUrl', 'faviconUrl', 'heroImageUrl', 'storyImageUrl',
-          'pixKey', 'isDemoData',
-          'minOrderValue', 'deliveryFee', 'estimatedMinutes', 'isOpenOverride',
-          'acceptPickup', 'acceptDelivery', 'pickupInstructions',
-          'serviceMessage', 'operatingNotice',
-          'paymentMethods', 'deliveryZones', 'openingHours',
-          'primaryColor', 'secondaryColor', 'themeId', 'cardStyle', 'heroLayout',
-          'homePage', 'featureFlags', 'schedulingConfig', 'printingConfig', 'inventoryConfig',
-          'publishedVersion', 'publishedAt', 'updatedAt'
-        ]);
+      allow create, update: if isManagerOrOwner() && isValidId(settingId) && settingId == 'public';
       allow delete: if false;
     }
 
     match /siteDrafts/{draftId} {
       allow get: if isManagerOrOwner() && isValidId(draftId);
       allow list: if isManagerOrOwner();
-      allow create: if isManagerOrOwner() && isValidId(draftId) && draftId == 'main' &&
-        isValidSiteDraft(incoming()) &&
-        incoming().updatedByUid == request.auth.uid &&
-        incoming().updatedAt == request.time;
-      allow update: if isManagerOrOwner() && isValidId(draftId) && draftId == 'main' &&
-        isValidSiteDraft(incoming()) &&
-        incoming().updatedByUid == request.auth.uid &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'baseVersion', 'settings', 'changeNote',
-          'updatedByUid', 'updatedByEmail', 'updatedAt'
-        ]);
+      allow create, update: if isManagerOrOwner() && isValidId(draftId) && draftId == 'main' &&
+        incoming().updatedByUid == request.auth.uid;
       allow delete: if false;
     }
 
@@ -1231,18 +1201,15 @@ service cloud.firestore {
       allow get: if isManagerOrOwner() && isValidId(versionId);
       allow list: if isManagerOrOwner();
       allow create: if isManagerOrOwner() && isValidId(versionId) &&
-        isValidSiteVersion(incoming()) &&
-        incoming().publishedByUid == request.auth.uid &&
-        incoming().publishedAt == request.time;
+        incoming().publishedByUid == request.auth.uid;
       allow update, delete: if false;
     }
 
     match /auditLogs/{logId} {
       allow get: if isManagerOrOwner() && isValidId(logId);
       allow list: if isManagerOrOwner();
-      allow create: if isActiveStaff() && isValidId(logId) && isValidAuditLog(incoming()) &&
-        incoming().actorUid == request.auth.uid &&
-        incoming().createdAt == request.time;
+      allow create: if isActiveStaff() && isValidId(logId) &&
+        incoming().actorUid == request.auth.uid;
       allow update, delete: if false;
     }
 

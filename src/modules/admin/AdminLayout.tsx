@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { adminNavigation } from '../../config/navigation';
-import { AUTHORIZED_ADMIN_EMAIL, useAuth } from '../../app/providers/AuthProvider';
+import { useAuth } from '../../app/providers/AuthProvider';
 import { useStore } from '../../app/providers/StoreProvider';
 import { useToast } from '../../app/providers/ToastProvider';
 import { ordersService } from '../../services/orders/ordersService';
@@ -190,7 +190,7 @@ export function AdminLayout() {
     e.preventDefault();
     setLoginError(null);
     try {
-      await signInAdmin(email || AUTHORIZED_ADMIN_EMAIL, password);
+      await signInAdmin(email, password);
       setPassword('');
       showToast({ tone: 'success', title: 'Acesso liberado ao painel' });
     } catch (err) {
@@ -202,7 +202,11 @@ export function AdminLayout() {
     setSendingReset(true);
     setLoginError(null);
     try {
-      const target = email.trim() || AUTHORIZED_ADMIN_EMAIL;
+      const target = email.trim();
+      if (!target || !target.includes('@')) {
+        setLoginError('Informe o e-mail da conta para receber a redefinição de senha.');
+        return;
+      }
       await sendAdminPasswordReset(target);
       showToast({
         tone: 'success',
