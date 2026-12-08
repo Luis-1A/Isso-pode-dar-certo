@@ -11,15 +11,12 @@ import { adminsService } from '../../services/admins/adminsService';
 import { customersService } from '../../services/customers/customersService';
 import { productsService } from '../../services/products/productsService';
 import {
-  ALL_ADMIN_PERMISSIONS,
   getEffectiveStaffPermissions,
   hasStaffPermission,
   normalizeStaffRole,
 } from '../../utils/rbac';
 import type { AdminRecord, StaffRole } from '../../types/domain';
 import type { AdminPermission } from '../../types/modules';
-
-export const AUTHORIZED_ADMIN_EMAIL = 'luisfernandosantossilva1940@gmail.com';
 
 interface AuthContextValue {
   user: User | null;
@@ -31,7 +28,7 @@ interface AuthContextValue {
   hasPermission: (permission: AdminPermission) => boolean;
   signingIn: boolean;
   signInAdmin: (email: string, password: string) => Promise<User>;
-  sendAdminPasswordReset: (targetEmail?: string) => Promise<void>;
+  sendAdminPasswordReset: (targetEmail: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -48,23 +45,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsub = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       if (currentUser && currentUser.emailVerified) {
-        const normalizedEmail = (currentUser.email ?? '').trim().toLowerCase();
         let resolvedProfile: AdminRecord | null = null;
 
-        if (normalizedEmail === AUTHORIZED_ADMIN_EMAIL) {
-          resolvedProfile = {
-            uid: currentUser.uid,
-            email: normalizedEmail,
-            displayName: currentUser.displayName ?? 'Proprietário',
-            role: 'owner',
-            permissions: [...ALL_ADMIN_PERMISSIONS],
-            active: true,
-          };
-        } else {
-          const staffDoc = await adminsService.getAdminRecord(currentUser.uid);
-          if (staffDoc && staffDoc.active) {
-            resolvedProfile = staffDoc;
-          }
+        // A autorização vem sempre do documento admins/{uid} no Firestore
+        // (role + active). Nenhum e-mail é tratado de forma especial no código.
+        const staffDoc = await adminsService.getAdminRecord(currentUser.uid);
+        if (staffDoc && staffDoc.active) {
+          resolvedProfile = staffDoc;
         }
 
         setStaffProfile(resolvedProfile);
@@ -113,38 +100,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSigningIn(true);
     try {
       const result = await signInWithEmailAndPassword(auth, normalizedEmail, password);
-      const signedEmail = (result.user.email ?? '').trim().toLowerCase();
       if (!result.user.emailVerified) {
         await firebaseSignOut(auth);
         throw new Error('Verifique o e-mail desta conta antes de acessar o painel.');
       }
 
-      if (signedEmail !== AUTHORIZED_ADMIN_EMAIL) {
-        const staffDoc = await adminsService.getAdminRecord(result.user.uid);
-        if (!staffDoc || !staffDoc.active) {
-          await firebaseSignOut(auth);
-          throw new Error('Esta conta não possui acesso ativo cadastrado pela gestão.');
-        }
-        setStaffProfile(staffDoc);
-      } else {
-        setStaffProfile({
-          uid: result.user.uid,
-          email: signedEmail,
-          displayName: result.user.displayName ?? 'Proprietário',
-          role: 'owner',
-          permissions: [...ALL_ADMIN_PERMISSIONS],
-          active: true,
-        });
+      // A autorização vem sempre do documento admins/{uid} no Firestore.
+      const staffDoc = await adminsService.getAdminRecord(result.user.uid);
+      if (!staffDoc || !staffDoc.active) {
+        await firebaseSignOut(auth);
+        throw new Error('Esta conta não possui acesso ativo cadastrado pela gestão.');
       }
+      setStaffProfile(staffDoc);
       return result.user;
     } finally {
       setSigningIn(false);
     }
   };
 
-  const sendAdminPasswordReset = async (targetEmail?: string) => {
-    const clean = (targetEmail ?? AUTHORIZED_ADMIN_EMAIL).trim().toLowerCase();
-    await sendPasswordResetEmail(auth, clean || AUTHORIZED_ADMIN_EMAIL);
+  const sendAdminPasswordReset = async (targetEmail: string) => {
+    const clean = targetEmail.trim().toLowerCase();
+    if (!clean || !clean.includes('@')) {
+      throw new Error('Informe um e-mail válido para receber a redefinição de senha.');
+    }
+    await sendPasswordResetEmail(auth, clean);
   };
 
   const signOut = async () => {

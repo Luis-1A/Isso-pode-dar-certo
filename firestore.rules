@@ -24,11 +24,6 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isSuperAdmin() {
-      return isVerifiedUser() &&
-        request.auth.token.email == 'luisfernandosantossilva1940@gmail.com';
-    }
-
     function staffRecordExists() {
       return isVerifiedUser() &&
         exists(/databases/$(database)/documents/admins/$(request.auth.uid));
@@ -38,20 +33,18 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
     }
 
+    // A autorização vem sempre do documento admins/{uid} no Firestore
+    // (role + active). Nenhum e-mail é tratado de forma especial nas regras.
     function isActiveStaff() {
-      return isSuperAdmin() || (
-        staffRecordExists() &&
+      return staffRecordExists() &&
         staffData().active == true &&
-        staffData().role in ['owner', 'manager', 'kitchen', 'attendant', 'cashier', 'admin']
-      );
+        staffData().role in ['owner', 'manager', 'kitchen', 'attendant', 'cashier', 'admin'];
     }
 
     function hasStaffRole(roles) {
-      return isSuperAdmin() || (
-        staffRecordExists() &&
+      return staffRecordExists() &&
         staffData().active == true &&
-        staffData().role in roles
-      );
+        staffData().role in roles;
     }
 
     function isOwnerRole() {

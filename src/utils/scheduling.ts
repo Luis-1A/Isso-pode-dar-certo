@@ -1,4 +1,4 @@
-import { DEFAULT_SCHEDULING_CONFIG } from '../config/siteCustomization';
+import { DEFAULT_SCHEDULING_CONFIG } from '../config/siteCustomization.js';
 import type { Order, SchedulingConfig, StoreSettings } from '../types/domain';
 
 export interface ScheduleSlotOption {
