@@ -1,6 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { businessConfig } from '../../src/config/business';
 import { validateSiteCustomizationForPublish } from '../../src/schemas/siteCustomization';
@@ -31,23 +28,7 @@ async function readJsonBody(req: IncomingMessage & { body?: unknown }): Promise<
 }
 
 function resolveFirebaseApiKey(): string {
-  const __dirname = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.join(process.cwd(), 'firebase-applet-config.json'),
-    path.resolve(__dirname, '../../firebase-applet-config.json'),
-    path.resolve('firebase-applet-config.json'),
-  ];
-  for (const filePath of candidates) {
-    try {
-      if (fs.existsSync(filePath)) {
-        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as { apiKey?: string };
-        if (parsed.apiKey) return parsed.apiKey;
-      }
-    } catch {
-      // continue
-    }
-  }
-  return process.env.VITE_FIREBASE_API_KEY || '';
+  return process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || '';
 }
 
 export async function verifyAdminIdToken(
@@ -92,35 +73,27 @@ export async function verifyAdminIdToken(
     }
 
     if (email !== AUTHORIZED_ADMIN_EMAIL) {
-      const __dirname = path.dirname(fileURLToPath(import.meta.url));
-      const cfgPath = [
-        path.join(process.cwd(), 'firebase-applet-config.json'),
-        path.resolve(__dirname, '../../firebase-applet-config.json'),
-      ].find((p) => fs.existsSync(p));
+      const projectId =
+        process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '';
+      const dbId =
+        process.env.FIREBASE_DATABASE_ID || process.env.VITE_FIREBASE_DATABASE_ID || '(default)';
       let authorizedRole = false;
-      if (cfgPath) {
+      if (projectId) {
         try {
-          const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as {
-            projectId?: string;
-            firestoreDatabaseId?: string;
-          };
-          if (cfg.projectId) {
-            const dbId = cfg.firestoreDatabaseId || '(default)';
-            const docRes = await fetch(
-              `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${encodeURIComponent(dbId)}/documents/admins/${user.localId}`,
-              { headers: { Authorization: `Bearer ${idToken}` } }
-            );
-            if (docRes.ok) {
-              const adminDoc = (await docRes.json()) as {
-                fields?: {
-                  active?: { booleanValue?: boolean };
-                  role?: { stringValue?: string };
-                };
+          const docRes = await fetch(
+            `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${encodeURIComponent(dbId)}/documents/admins/${user.localId}`,
+            { headers: { Authorization: `Bearer ${idToken}` } }
+          );
+          if (docRes.ok) {
+            const adminDoc = (await docRes.json()) as {
+              fields?: {
+                active?: { booleanValue?: boolean };
+                role?: { stringValue?: string };
               };
-              const isActive = adminDoc.fields?.active?.booleanValue === true;
-              const role = adminDoc.fields?.role?.stringValue ?? '';
-              authorizedRole = isActive && ['owner', 'manager', 'admin'].includes(role);
-            }
+            };
+            const isActive = adminDoc.fields?.active?.booleanValue === true;
+            const role = adminDoc.fields?.role?.stringValue ?? '';
+            authorizedRole = isActive && ['owner', 'manager', 'admin'].includes(role);
           }
         } catch {
           authorizedRole = false;

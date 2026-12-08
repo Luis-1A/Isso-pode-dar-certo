@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { businessConfig } from '../../config/business';
 import { SEED_COUPONS, SEED_PRODUCTS } from '../seed/initialCatalog';
 import {
@@ -34,24 +32,6 @@ interface FirestoreValue {
 }
 
 function resolveFirebaseCoordinates(): { projectId: string; firestoreDatabaseId: string } {
-  const candidates = [
-    path.join(process.cwd(), 'firebase-applet-config.json'),
-    path.resolve('firebase-applet-config.json'),
-  ];
-  for (const filePath of candidates) {
-    if (fs.existsSync(filePath)) {
-      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as {
-        projectId?: string;
-        firestoreDatabaseId?: string;
-      };
-      if (parsed.projectId) {
-        return {
-          projectId: parsed.projectId,
-          firestoreDatabaseId: parsed.firestoreDatabaseId || '(default)',
-        };
-      }
-    }
-  }
   return {
     projectId: process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '',
     firestoreDatabaseId:

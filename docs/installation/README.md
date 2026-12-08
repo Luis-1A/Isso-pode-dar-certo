@@ -13,7 +13,7 @@ Cada estabelecimento deve operar de forma **100% isolada**, sem compartilhar rep
 2. **Criar projeto Firebase exclusivo** no Console do Firebase:
    - Habilitar **Authentication** (provedor Google).
    - Criar banco **Cloud Firestore**.
-   - Atualizar `firebase-applet-config.json` com as credenciais da nova instalação.
+   - Configurar as credenciais da nova instalação nas variáveis de ambiente (ver `.env.example`).
    - Atualizar o email do administrador inicial em `firestore.rules` (`isSuperAdmin()`) e `src/app/providers/AuthProvider.tsx`.
    - Publicar `firestore.rules` no novo projeto Firebase.
 3. **Configurar ambiente e versão**:

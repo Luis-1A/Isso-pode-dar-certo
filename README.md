@@ -15,7 +15,7 @@ Instalação demonstrativa completa da **PIZZA SUAS**, construída sobre o produ
    ```bash
    npm install
    ```
-2. Configure o arquivo `.env` a partir de `.env.example` (em AI Studio o `firebase-applet-config.json` já é provisionado automaticamente).
+2. Configure o arquivo `.env` a partir de `.env.example` com as credenciais do Firebase e a chave do Gemini.
 3. Inicie o servidor de desenvolvimento na porta `3000`:
    ```bash
    npm run dev

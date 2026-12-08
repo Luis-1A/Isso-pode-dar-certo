@@ -16,7 +16,7 @@ Nunca sobrescreva instalações personalizadas automaticamente. Siga as etapas:
    git diff v1.0.0..upstream/vX.Y.Z -- src/core src/utils src/services
    ```
 3. **Preservar camadas do cliente**:
-   - Não sobrescrever `src/config/*`, `src/customization/*`, `firebase-applet-config.json` ou módulos exclusivos do cliente.
+   - Não sobrescrever `src/config/*`, `src/customization/*`, `.env` ou módulos exclusivos do cliente.
 4. **Aplicar melhorias compatíveis** no Core/Módulos e revisar eventuais mudanças em `firebase-blueprint.json` e `firestore.rules`.
 5. **Validar antes de publicar**:
    ```bash
