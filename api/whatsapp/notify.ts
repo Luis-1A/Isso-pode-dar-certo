@@ -16,23 +16,23 @@
 // com HTTP 200 — nunca quebra o fluxo do admin.
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { verifyAdminIdToken } from '../site/validate';
+import { verifyAdminIdToken } from '../site/validate.js';
 import {
   createWhatsAppProvider,
   resolveWhatsAppProviderId,
   resolveWhatsAppProvidersConfig,
-} from '../../src/services/whatsapp/whatsappProviders';
+} from '../../src/services/whatsapp/whatsappProviders.js';
 import {
   maskPhoneForLog,
   normalizeBrazilPhone,
   templateForOrderStatus,
-} from '../../src/services/whatsapp/whatsappTemplates';
+} from '../../src/services/whatsapp/whatsappTemplates.js';
 import type { DeliveryMode, OrderStatus } from '../../src/types/domain';
 import {
   fetchFirestoreDocRestAuthed,
   fetchOrderTrackingByToken,
   fetchStoreSettingsPublic,
-} from './lib';
+} from './lib.js';
 
 const VALID_STATUSES: OrderStatus[] = [
   'received',
