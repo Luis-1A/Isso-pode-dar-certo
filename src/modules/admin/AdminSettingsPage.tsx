@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bell, Lock, Plus, Save, Sparkles, Square, Trash2, Volume2 } from 'lucide-react';
-import { AUTHORIZED_ADMIN_EMAIL, useAuth } from '../../app/providers/AuthProvider';
+import { useAuth } from '../../app/providers/AuthProvider';
 import { useStore } from '../../app/providers/StoreProvider';
 import { useToast } from '../../app/providers/ToastProvider';
 import { formatFirestoreErrorMessage } from '../../core/errors/firestoreError';
@@ -863,14 +863,14 @@ export function AdminSettingsPage() {
           <Alert
             tone="info"
             title="Acesso protegido por regras de banco e funções da equipe"
-            description={`O proprietário principal (${AUTHORIZED_ADMIN_EMAIL}) controla permissões de gerentes, cozinha, caixa e atendentes em Equipe e Permissões. Perfis operacionais nunca acessam áreas financeiras ou configurações críticas.`}
+            description={`O proprietário principal (registro owner no banco de dados) controla permissões de gerentes, cozinha, caixa e atendentes em Equipe e Permissões. Perfis operacionais nunca acessam áreas financeiras ou configurações críticas.`}
           />
 
           <div className="rounded-lg border border-[#E7E5E4] dark:border-stone-800 bg-[#F7F8FA] dark:bg-stone-950/60 p-4 space-y-2 text-xs text-[#78716C] dark:text-stone-400">
             <div className="flex items-center justify-between gap-2">
               <span>Proprietário principal</span>
               <span className="font-mono-tabular font-semibold text-[#292524] dark:text-stone-100">
-                {AUTHORIZED_ADMIN_EMAIL}
+                Registro owner na coleção admins
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">

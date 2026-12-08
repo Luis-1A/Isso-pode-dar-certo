@@ -1,15 +1,15 @@
-import { businessConfig } from '../../config/business';
-import { SEED_COUPONS, SEED_PRODUCTS } from '../seed/initialCatalog';
+import { businessConfig } from '../../config/business.js';
+import { SEED_COUPONS, SEED_PRODUCTS } from '../seed/initialCatalog.js';
 import {
   calculateCustomizedUnitPrice,
   isStoreCurrentlyOpen,
-} from '../../utils/pricing';
-import { evaluatePromotionsAndCombos } from '../../utils/promotionsEngine';
-import { buildScheduledCountsBySlot, validateScheduledSlot } from '../../utils/scheduling';
+} from '../../utils/pricing.js';
+import { evaluatePromotionsAndCombos } from '../../utils/promotionsEngine.js';
+import { buildScheduledCountsBySlot, validateScheduledSlot } from '../../utils/scheduling.js';
 import {
   DEFAULT_LOYALTY_SETTINGS,
   calculatePointsRedemptionDiscount,
-} from '../../utils/loyaltyEngine';
+} from '../../utils/loyaltyEngine.js';
 import type {
   CartItem,
   Combo,

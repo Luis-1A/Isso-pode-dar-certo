@@ -1,4 +1,4 @@
-import { calculateCouponDiscount } from './pricing';
+import { calculateCouponDiscount } from './pricing.js';
 import type { CartItem, Combo, Coupon, Product, Promotion } from '../types/domain';
 
 export interface EvaluatedPromotionsResult {

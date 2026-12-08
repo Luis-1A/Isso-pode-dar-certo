@@ -1,7 +1,7 @@
 import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
 import { app, auth } from '../firebase/client';
-
-const AUTHORIZED_ADMIN_EMAIL = 'luisfernandosantossilva1940@gmail.com';
+import { adminsService } from '../admins/adminsService';
+import { normalizeStaffRole } from '../../utils/rbac';
 const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
 
@@ -29,8 +29,14 @@ export const storageService = {
 
   async uploadAdminImage(file: File, folder: UploadFolder): Promise<string> {
     const user = auth.currentUser;
-    const email = (user?.email ?? '').trim().toLowerCase();
-    if (!user || !user.emailVerified || email !== AUTHORIZED_ADMIN_EMAIL) {
+    if (!user || !user.emailVerified) {
+      throw new Error('Apenas o proprietário autenticado pode enviar imagens.');
+    }
+
+    // A autorização vem sempre do documento admins/{uid} no Firestore
+    // (role owner + active). Nenhum e-mail é tratado de forma especial no código.
+    const adminRecord = await adminsService.getAdminRecord(user.uid);
+    if (!adminRecord || !adminRecord.active || normalizeStaffRole(adminRecord.role) !== 'owner') {
       throw new Error('Apenas o proprietário autenticado pode enviar imagens.');
     }
 

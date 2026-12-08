@@ -1,8 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, ShieldCheck, Trash2, UserCheck } from 'lucide-react';
-import { AUTHORIZED_ADMIN_EMAIL, useAuth } from '../../app/providers/AuthProvider';
+import { deleteApp, getApps, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  deleteUser,
+  getAuth,
+  sendEmailVerification,
+  signOut as firebaseSignOut,
+} from 'firebase/auth';
+import { useAuth } from '../../app/providers/AuthProvider';
 import { useToast } from '../../app/providers/ToastProvider';
+import { app } from '../../services/firebase/client';
 import { adminsService } from '../../services/admins/adminsService';
+import { formatFirestoreErrorMessage } from '../../core/errors/firestoreError';
 import {
   ADMIN_PERMISSION_LABELS,
   ALL_ADMIN_PERMISSIONS,
@@ -20,13 +30,94 @@ import { EmptyState } from '../../components/ui/Feedback';
 
 const ASSIGNABLE_ROLES: StaffRole[] = ['kitchen', 'attendant', 'cashier', 'manager', 'owner'];
 
+function mapCreateAccountError(err: unknown): string {
+  const code = (err as { code?: string })?.code ?? '';
+  if (code === 'auth/email-already-in-use') {
+    return 'Este e-mail já está em uso por outra conta.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'A senha precisa ter ao menos 6 caracteres.';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Informe um e-mail válido.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'O login por E-mail/Senha precisa estar ativado no Firebase Authentication.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.';
+  }
+  return err instanceof Error ? err.message : 'Não foi possível criar o acesso do funcionário.';
+}
+
+interface CreateStaffMemberInput {
+  email: string;
+  password: string;
+  displayName?: string;
+  role: StaffRole;
+  permissions?: AdminPermission[];
+  active: boolean;
+}
+
+// Cria o login no Firebase Auth com um app secundário (para não deslogar
+// quem está criando o acesso), envia o e-mail de verificação e só então
+// grava o registro em admins. Se qualquer etapa após a criação da conta
+// falhar, a conta é removida para não deixar um login órfão sem registro.
+async function createStaffMember(input: CreateStaffMemberInput): Promise<void> {
+  const staleSecondary = getApps().find((a) => a.name === 'secondary');
+  if (staleSecondary) {
+    await deleteApp(staleSecondary).catch(() => undefined);
+  }
+  const secondaryApp = initializeApp(app.options, 'secondary');
+  const secondaryAuth = getAuth(secondaryApp);
+  try {
+    const credential = await createUserWithEmailAndPassword(
+      secondaryAuth,
+      input.email,
+      input.password
+    );
+    try {
+      await sendEmailVerification(credential.user);
+      await adminsService.saveStaffPermission({
+        uid: credential.user.uid,
+        email: input.email,
+        displayName: input.displayName,
+        role: input.role,
+        permissions: input.permissions,
+        active: input.active,
+      });
+    } catch (err) {
+      await deleteUser(credential.user).catch(() => undefined);
+      throw err;
+    }
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (code.startsWith('auth/')) {
+      throw new Error(mapCreateAccountError(err), { cause: err });
+    }
+    throw new Error(
+      formatFirestoreErrorMessage(err) ?? 'Não foi possível criar o acesso do funcionário.',
+      { cause: err }
+    );
+  } finally {
+    await firebaseSignOut(secondaryAuth).catch(() => undefined);
+    await deleteApp(secondaryApp).catch(() => undefined);
+  }
+}
+
 export function AdminStaffPage() {
   const { user, sendAdminPasswordReset } = useAuth();
   const { showToast } = useToast();
   const [staff, setStaff] = useState<AdminRecord[]>([]);
   const [editing, setEditing] = useState<AdminRecord | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const closeEditor = () => {
+    setEditing(null);
+    setNewPassword('');
+  };
 
   useEffect(() => {
     const unsub = adminsService.subscribeAdmins(setStaff);
@@ -35,6 +126,7 @@ export function AdminStaffPage() {
 
   const openNew = () => {
     setIsNew(true);
+    setNewPassword('');
     setEditing({
       uid: '',
       email: '',
@@ -47,6 +139,7 @@ export function AdminStaffPage() {
 
   const openEdit = (member: AdminRecord) => {
     setIsNew(false);
+    setNewPassword('');
     const normalizedRole = (member.role === 'admin' ? 'owner' : member.role) as StaffRole;
     setEditing({
       ...member,
@@ -82,36 +175,51 @@ export function AdminStaffPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
-    if (!editing.uid.trim() || !editing.email.trim()) {
-      showToast({
-        tone: 'error',
-        title: 'Informe o UID do Firebase Auth e o e-mail do funcionário',
-      });
-      return;
-    }
 
     setSaving(true);
     try {
       const role = (editing.role === 'admin' ? 'owner' : editing.role) as StaffRole;
       if (isNew) {
-        await adminsService.saveStaffPermission({
-          uid: editing.uid,
-          email: editing.email,
+        const cleanEmail = editing.email.trim().toLowerCase();
+        if (!cleanEmail || !cleanEmail.includes('@')) {
+          showToast({ tone: 'error', title: 'Informe um e-mail válido para o novo membro' });
+          return;
+        }
+        if (newPassword.length < 6) {
+          showToast({
+            tone: 'error',
+            title: 'A senha inicial precisa ter ao menos 6 caracteres',
+          });
+          return;
+        }
+        await createStaffMember({
+          email: cleanEmail,
+          password: newPassword,
           displayName: editing.displayName,
           role,
           permissions: editing.permissions,
           active: editing.active,
         });
+        showToast({
+          tone: 'success',
+          title: 'Acesso criado com sucesso',
+          description: `Enviamos um e-mail de verificação para ${cleanEmail}. O novo membro precisa verificar o e-mail antes do primeiro login no painel.`,
+        });
+        closeEditor();
       } else {
+        if (!editing.uid.trim()) {
+          showToast({ tone: 'error', title: 'Registro sem UID válido' });
+          return;
+        }
         await adminsService.updateStaffPermission(editing.uid, {
           displayName: editing.displayName,
           role,
           permissions: editing.permissions,
           active: editing.active,
         });
+        showToast({ tone: 'success', title: 'Permissões do funcionário salvas' });
+        closeEditor();
       }
-      showToast({ tone: 'success', title: 'Permissões do funcionário salvas' });
-      setEditing(null);
     } catch (err) {
       showToast({
         tone: 'error',
@@ -124,8 +232,8 @@ export function AdminStaffPage() {
   };
 
   const handleRemove = async (member: AdminRecord) => {
-    if (member.uid === user?.uid || member.email.toLowerCase() === AUTHORIZED_ADMIN_EMAIL) {
-      showToast({ tone: 'error', title: 'O proprietário principal não pode ser removido.' });
+    if (member.uid === user?.uid) {
+      showToast({ tone: 'error', title: 'Você não pode remover o seu próprio acesso.' });
       return;
     }
     await adminsService.removeStaffPermission(member.uid);
@@ -154,9 +262,10 @@ export function AdminStaffPage() {
         <div className="flex items-start gap-3 text-xs text-[#292524] dark:text-stone-200 leading-relaxed">
           <ShieldCheck className="w-4 h-4 text-[#F97316] shrink-0 mt-0.5" />
           <div>
-            <p className="font-semibold">Proprietário principal protegido: {AUTHORIZED_ADMIN_EMAIL}</p>
+            <p className="font-semibold">Seu próprio acesso não pode ser removido por aqui.</p>
             <p className="text-[#78716C] dark:text-stone-400">
-              Para liberar um novo membro da equipe, o usuário precisa ter conta verificada no Firebase Authentication (copie o UID em Authentication → Users) e receber uma função abaixo.
+              Para liberar um novo membro da equipe, cadastre-o com e-mail e senha abaixo. O
+              novo membro precisa verificar o e-mail antes do primeiro login no painel.
             </p>
           </div>
         </div>
@@ -229,21 +338,32 @@ export function AdminStaffPage() {
 
       <Modal
         open={Boolean(editing)}
-        onClose={() => setEditing(null)}
+        onClose={closeEditor}
         title={isNew ? 'Novo membro da equipe' : 'Editar permissões'}
         maxWidthClass="max-w-2xl"
       >
         {editing && (
           <form onSubmit={(e) => void handleSave(e)} className="p-6 space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Input
-                label="UID do Firebase Authentication"
-                required
-                disabled={!isNew}
-                value={editing.uid}
-                onChange={(e) => setEditing({ ...editing, uid: e.target.value })}
-                placeholder="Ex.: xY7z9..."
-              />
+              {isNew ? (
+                <Input
+                  label="Senha inicial"
+                  type="password"
+                  required
+                  autoComplete="new-password"
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Mínimo de 6 caracteres"
+                />
+              ) : (
+                <Input
+                  label="UID do Firebase Authentication"
+                  disabled
+                  value={editing.uid}
+                  placeholder="Ex.: xY7z9..."
+                />
+              )}
               <Input
                 label="E-mail da conta"
                 type="email"
@@ -254,6 +374,13 @@ export function AdminStaffPage() {
                 placeholder="colaborador@pizzaria.com"
               />
             </div>
+
+            {isNew && (
+              <p className="text-xs text-[#78716C] dark:text-stone-400 leading-relaxed">
+                A conta é criada no Firebase Authentication e o e-mail de verificação é enviado
+                automaticamente. O acesso só funciona após a verificação.
+              </p>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
@@ -320,7 +447,7 @@ export function AdminStaffPage() {
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-[#E7E5E4] dark:border-stone-800">
-              <Button type="button" variant="outline" onClick={() => setEditing(null)}>
+              <Button type="button" variant="outline" onClick={closeEditor}>
                 Cancelar
               </Button>
               <Button type="submit" loading={saving}>

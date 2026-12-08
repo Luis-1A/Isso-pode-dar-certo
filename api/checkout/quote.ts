@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { computeAuthoritativeQuote, type QuoteInputPayload } from '../../src/services/checkout/quoteEngine';
+import { computeAuthoritativeQuote, type QuoteInputPayload } from '../../src/services/checkout/quoteEngine.js';
 
 function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
   res.statusCode = statusCode;

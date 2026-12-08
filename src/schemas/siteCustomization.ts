@@ -8,8 +8,8 @@ import {
   DEFAULT_INVENTORY_CONFIG,
   DEFAULT_PRINTING_CONFIG,
   DEFAULT_SCHEDULING_CONFIG,
-} from '../config/siteCustomization';
-import { featuresConfig, type FeaturesConfig } from '../config/features';
+} from '../config/siteCustomization.js';
+import { featuresConfig, type FeaturesConfig } from '../config/features.js';
 import type {
   DeliveryZone,
   HomePageConfig,
