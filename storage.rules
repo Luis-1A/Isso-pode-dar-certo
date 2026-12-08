@@ -7,15 +7,15 @@ service firebase.storage {
 
     // A autorização vem sempre do documento admins/{uid} no Firestore
     // (role owner + active). Nenhum e-mail é tratado de forma especial
-    // nas regras. O banco do projeto novo é o default.
+    // nas regras. O banco é o do projeto atual (ai-studio-issopodedarcerto).
     function adminRecord() {
-      return firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data;
+      return firestore.get(/databases/ai-studio-issopodedarcerto-b0ece0ec-646a-4444-b562-9d4ee926540d/documents/admins/$(request.auth.uid)).data;
     }
 
     function isVerifiedAdmin() {
       return request.auth != null &&
         request.auth.token.email_verified == true &&
-        firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid)) &&
+        firestore.exists(/databases/ai-studio-issopodedarcerto-b0ece0ec-646a-4444-b562-9d4ee926540d/documents/admins/$(request.auth.uid)) &&
         adminRecord().active == true &&
         adminRecord().role == 'owner';
     }
