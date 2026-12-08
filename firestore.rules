@@ -941,7 +941,7 @@ service cloud.firestore {
     }
 
     match /coupons/{couponId} {
-      allow get: if isValidId(couponId) && (isManagerOrOwner() || existing().active == true);
+      allow get: if isValidId(couponId); // Leitura publica: o cliente valida ativo/validade/minimo e o servidor revalida no checkout. Antes, existing() em doc inexistente negava a leitura e o cupom parecia invalido.
       allow list: if isManagerOrOwner();
       allow create: if isManagerOrOwner() && isValidId(couponId) && isValidCoupon(incoming()) &&
         incoming().createdAt == request.time && incoming().updatedAt == request.time;
@@ -967,7 +967,7 @@ service cloud.firestore {
     }
 
     match /combos/{comboId} {
-      allow get: if isValidId(comboId) && (isManagerOrOwner() || existing().active == true);
+      allow get: if isValidId(comboId); // Leitura publica: mesmo motivo do cupom (existing() em doc inexistente negava a leitura).
       allow list: if isManagerOrOwner() || resource.data.active == true;
       allow create: if isManagerOrOwner() && isValidId(comboId) && isValidCombo(incoming()) &&
         incoming().createdAt == request.time && incoming().updatedAt == request.time;
@@ -993,7 +993,7 @@ service cloud.firestore {
     }
 
     match /promotions/{promotionId} {
-      allow get: if isValidId(promotionId) && (isManagerOrOwner() || existing().active == true);
+      allow get: if isValidId(promotionId); // Leitura publica: mesmo motivo do cupom (existing() em doc inexistente negava a leitura).
       allow list: if isManagerOrOwner() || resource.data.active == true;
       allow create: if isManagerOrOwner() && isValidId(promotionId) && isValidPromotion(incoming()) &&
         incoming().createdAt == request.time && incoming().updatedAt == request.time;
