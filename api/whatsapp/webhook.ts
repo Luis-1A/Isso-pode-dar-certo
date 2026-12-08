@@ -34,24 +34,24 @@ import { GoogleGenAI } from '@google/genai';
 import {
   buildAssistantGroundTruthContext,
   formatAssistantSystemPrompt,
-} from '../assistant/chat';
-import { businessConfig } from '../../src/config/business';
-import { SEED_CATEGORIES, SEED_COUPONS, SEED_PRODUCTS } from '../../src/services/seed/initialCatalog';
+} from '../assistant/chat.js';
+import { businessConfig } from '../../src/config/business.js';
+import { SEED_CATEGORIES, SEED_COUPONS, SEED_PRODUCTS } from '../../src/services/seed/initialCatalog.js';
 import {
   fetchFirestoreCollectionRest,
   fetchFirestoreDocRest,
-} from '../../src/services/checkout/quoteEngine';
+} from '../../src/services/checkout/quoteEngine.js';
 import {
   createWhatsAppProvider,
   resolveWhatsAppProvidersConfig,
   type WhatsAppProviderId,
-} from '../../src/services/whatsapp/whatsappProviders';
+} from '../../src/services/whatsapp/whatsappProviders.js';
 import {
   detectInboundIntent,
   maskPhoneForLog,
   normalizeBrazilPhone,
   WHATSAPP_ORDER_STATUS_LABELS,
-} from '../../src/services/whatsapp/whatsappTemplates';
+} from '../../src/services/whatsapp/whatsappTemplates.js';
 import type {
   Category,
   Combo,
@@ -61,7 +61,7 @@ import type {
   Promotion,
   StoreSettings,
 } from '../../src/types/domain';
-import { fetchOrderTrackingByToken } from './lib';
+import { fetchOrderTrackingByToken } from './lib.js';
 
 const SITE_URL = (process.env.SITE_URL ?? 'https://pizzaria-saas-zeta.vercel.app').replace(
   /\/+$/,

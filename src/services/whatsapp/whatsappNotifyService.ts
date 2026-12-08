@@ -6,8 +6,8 @@
 // (escolha da loja ou padrão do sistema) e só envia quando há opt-in LGPD
 // e provedor configurado; sem isso, responde { sent: false } sem erro.
 
-import { auth } from '../firebase/client';
-import { integrationsConfig } from '../../config/checkout';
+import { auth } from '../firebase/client.js';
+import { integrationsConfig } from '../../config/checkout.js';
 import type { Order, OrderStatus } from '../../types/domain';
 
 export interface WhatsAppNotifyResult {

@@ -4,7 +4,7 @@ import {
   decodeFirestoreDoc,
   fetchFirestoreDocRest,
   type FirestoreValue,
-} from '../../src/services/checkout/quoteEngine';
+} from '../../src/services/checkout/quoteEngine.js';
 
 /**
  * Busca um documento do Firestore via REST usando o ID token do admin.

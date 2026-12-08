@@ -17,7 +17,7 @@
 import {
   renderTemplateBody,
   type WhatsAppTemplateSelection,
-} from './whatsappTemplates';
+} from './whatsappTemplates.js';
 
 export type WhatsAppProviderId = 'meta' | 'evolution';
 
