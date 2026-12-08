@@ -34,6 +34,7 @@ export const addressSchema = z.object({
 export const customerCheckoutSchema = z.object({
   customerName: z.string().trim().min(FIELD_LIMITS.NAME_MIN, 'Informe seu nome completo').max(FIELD_LIMITS.CUSTOMER_NAME_MAX),
   customerPhone: z.string().trim().min(FIELD_LIMITS.PHONE_MIN, 'Informe um telefone válido').max(FIELD_LIMITS.PHONE_MAX),
+  whatsappOptIn: z.boolean().optional().default(true),
   deliveryMode: z.enum(['delivery', 'pickup']),
   address: addressSchema.optional(),
   paymentMethod: z.enum(['pix', 'card_on_delivery', 'cash']),

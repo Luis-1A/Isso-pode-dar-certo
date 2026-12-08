@@ -264,6 +264,21 @@ export function AdminSettingsPage() {
                 value={form.whatsapp}
                 onChange={(e) => setForm({ ...form, whatsapp: e.target.value })}
               />
+              <Select
+                label="Provedor do WhatsApp (notificações de pedido)"
+                value={form.whatsappProvider ?? 'meta'}
+                onChange={(e) =>
+                  setForm({ ...form, whatsappProvider: e.target.value as 'meta' | 'evolution' })
+                }
+                options={[
+                  { value: 'meta', label: 'Meta oficial (Cloud API) — recomendado' },
+                  {
+                    value: 'evolution',
+                    label: 'Evolution API — grátis, risco de banimento',
+                  },
+                ]}
+                hint="Sem escolha salva, vale o padrão do sistema (WHATSAPP_PROVIDER). A troca vale na hora, sem redeploy."
+              />
               <div className="sm:col-span-2">
                 <Input
                   label="Endereço completo"

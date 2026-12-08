@@ -22,7 +22,7 @@ import type {
   StoreSettings,
 } from '../../types/domain';
 
-interface FirestoreValue {
+export interface FirestoreValue {
   stringValue?: string;
   integerValue?: string;
   doubleValue?: number;
@@ -39,7 +39,7 @@ function resolveFirebaseCoordinates(): { projectId: string; firestoreDatabaseId:
   };
 }
 
-function decodeFirestoreValue(val: FirestoreValue | undefined): unknown {
+export function decodeFirestoreValue(val: FirestoreValue | undefined): unknown {
   if (!val) return undefined;
   if ('stringValue' in val) return val.stringValue;
   if ('integerValue' in val) return Number(val.integerValue);
@@ -57,7 +57,7 @@ function decodeFirestoreValue(val: FirestoreValue | undefined): unknown {
   return undefined;
 }
 
-function decodeFirestoreDoc(doc: {
+export function decodeFirestoreDoc(doc: {
   name: string;
   fields?: Record<string, FirestoreValue>;
 }): Record<string, unknown> {
