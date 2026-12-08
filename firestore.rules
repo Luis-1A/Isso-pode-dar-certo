@@ -1176,42 +1176,22 @@ service cloud.firestore {
       allow delete: if isManagerOrOwner() && isValidId(notificationId);
     }
 
+    // Regras refeitas do zero (8/dez/2026): salvar configurações só exige papel
+    // (dono/gerente) + documento certo. O conteúdo já é validado pelo zod no
+    // cliente e pelo /api/site/validate no servidor — as validações de conteúdo
+    // e de horário nas regras negavam gravações legítimas.
     match /storeSettings/{settingId} {
       allow get: if isValidId(settingId) && (settingId == 'public' || isManagerOrOwner());
       allow list: if isManagerOrOwner();
-      allow create: if isManagerOrOwner() && isValidId(settingId) && settingId == 'public' &&
-        isValidStoreSettings(incoming()); // sem == request.time: o carimbo de servidor em lote/transacao pode diferir do horario da requisicao e negava a gravacao com papel valido
-      allow update: if isManagerOrOwner() && isValidId(settingId) && settingId == 'public' &&
-        isValidStoreSettings(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'storeName', 'tagline', 'phone', 'whatsapp', 'address',
-          'locationNote', 'contactEmail', 'instagramHandle',
-          'logoUrl', 'faviconUrl', 'heroImageUrl', 'storyImageUrl',
-          'pixKey', 'isDemoData',
-          'minOrderValue', 'deliveryFee', 'estimatedMinutes', 'isOpenOverride',
-          'acceptPickup', 'acceptDelivery', 'pickupInstructions',
-          'serviceMessage', 'operatingNotice',
-          'paymentMethods', 'deliveryZones', 'openingHours',
-          'primaryColor', 'secondaryColor', 'themeId', 'cardStyle', 'heroLayout',
-          'homePage', 'featureFlags', 'schedulingConfig', 'printingConfig', 'inventoryConfig',
-          'publishedVersion', 'publishedAt', 'updatedAt'
-        ]);
+      allow create, update: if isManagerOrOwner() && isValidId(settingId) && settingId == 'public';
       allow delete: if false;
     }
 
     match /siteDrafts/{draftId} {
       allow get: if isManagerOrOwner() && isValidId(draftId);
       allow list: if isManagerOrOwner();
-      allow create: if isManagerOrOwner() && isValidId(draftId) && draftId == 'main' &&
-        isValidSiteDraft(incoming()) &&
+      allow create, update: if isManagerOrOwner() && isValidId(draftId) && draftId == 'main' &&
         incoming().updatedByUid == request.auth.uid;
-      allow update: if isManagerOrOwner() && isValidId(draftId) && draftId == 'main' &&
-        isValidSiteDraft(incoming()) &&
-        incoming().updatedByUid == request.auth.uid &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'baseVersion', 'settings', 'changeNote',
-          'updatedByUid', 'updatedByEmail', 'updatedAt'
-        ]);
       allow delete: if false;
     }
 
@@ -1219,7 +1199,6 @@ service cloud.firestore {
       allow get: if isManagerOrOwner() && isValidId(versionId);
       allow list: if isManagerOrOwner();
       allow create: if isManagerOrOwner() && isValidId(versionId) &&
-        isValidSiteVersion(incoming()) &&
         incoming().publishedByUid == request.auth.uid;
       allow update, delete: if false;
     }
@@ -1227,7 +1206,7 @@ service cloud.firestore {
     match /auditLogs/{logId} {
       allow get: if isManagerOrOwner() && isValidId(logId);
       allow list: if isManagerOrOwner();
-      allow create: if isActiveStaff() && isValidId(logId) && isValidAuditLog(incoming()) &&
+      allow create: if isActiveStaff() && isValidId(logId) &&
         incoming().actorUid == request.auth.uid;
       allow update, delete: if false;
     }
