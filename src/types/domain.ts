@@ -145,6 +145,7 @@ export interface Order {
   idempotencyKey: string;
   customerName: string;
   customerPhone: string;
+  whatsappOptIn: boolean;
   deliveryMode: DeliveryMode;
   address?: Address;
   paymentMethod: PaymentMethod;
@@ -298,6 +299,8 @@ export interface StoreSettings {
   tagline: string;
   phone: string;
   whatsapp: string;
+  /** Provedor WhatsApp da loja (escolha do dono da loja). Sem escolha, vale WHATSAPP_PROVIDER. */
+  whatsappProvider?: 'meta' | 'evolution';
   address: string;
   locationNote?: string;
   contactEmail?: string;

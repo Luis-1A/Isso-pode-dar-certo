@@ -208,7 +208,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'userId', 'trackingCode', 'trackingToken', 'idempotencyKey',
-          'customerName', 'customerPhone', 'deliveryMode', 'address',
+          'customerName', 'customerPhone', 'whatsappOptIn', 'deliveryMode', 'address',
           'paymentMethod', 'paymentStatus', 'paymentConfirmedAt', 'paymentConfirmedBy',
           'changeFor', 'items', 'subtotal', 'discount',
           'comboDiscount', 'promoDiscount', 'loyaltyDiscount', 'loyaltyPointsUsed',
@@ -223,6 +223,7 @@ service cloud.firestore {
         isValidId(data.idempotencyKey) && data.idempotencyKey.size() >= 8 &&
         data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
         data.customerPhone is string && data.customerPhone.size() >= 8 && data.customerPhone.size() <= 30 &&
+        (!('whatsappOptIn' in data) || data.whatsappOptIn is bool) &&
         data.deliveryMode in ['delivery', 'pickup'] &&
         (!('address' in data) || data.address is map) &&
         data.paymentMethod in ['pix', 'card_on_delivery', 'cash'] &&
@@ -584,7 +585,7 @@ service cloud.firestore {
           'isOpenOverride', 'acceptPickup', 'acceptDelivery', 'paymentMethods'
         ]) &&
         data.keys().hasOnly([
-          'storeName', 'tagline', 'phone', 'whatsapp', 'address',
+          'storeName', 'tagline', 'phone', 'whatsapp', 'whatsappProvider', 'address',
           'locationNote', 'contactEmail', 'instagramHandle',
           'logoUrl', 'faviconUrl', 'heroImageUrl', 'storyImageUrl',
           'pixKey', 'isDemoData',
@@ -600,6 +601,7 @@ service cloud.firestore {
         (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 200)) &&
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
         (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 40)) &&
+        (!('whatsappProvider' in data) || data.whatsappProvider in ['meta', 'evolution']) &&
         (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
         (!('locationNote' in data) || (data.locationNote is string && data.locationNote.size() <= 200)) &&
         (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 160)) &&
@@ -1192,7 +1194,7 @@ service cloud.firestore {
         isValidStoreSettings(incoming()) &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'storeName', 'tagline', 'phone', 'whatsapp', 'address',
+          'storeName', 'tagline', 'phone', 'whatsapp', 'whatsappProvider', 'address',
           'locationNote', 'contactEmail', 'instagramHandle',
           'logoUrl', 'faviconUrl', 'heroImageUrl', 'storyImageUrl',
           'pixKey', 'isDemoData',

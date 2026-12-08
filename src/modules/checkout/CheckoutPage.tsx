@@ -74,6 +74,7 @@ import { Alert, EmptyState } from '../../components/ui/Feedback';
 interface CheckoutDraft {
   customerName: string;
   customerPhone: string;
+  whatsappOptIn: boolean;
   deliveryMode: DeliveryMode;
   street: string;
   number: string;
@@ -118,6 +119,7 @@ interface ConfirmedOrderSnapshot {
 const DEFAULT_DRAFT: CheckoutDraft = {
   customerName: '',
   customerPhone: '',
+  whatsappOptIn: true,
   deliveryMode: 'delivery',
   street: '',
   number: '',
@@ -720,6 +722,7 @@ export function CheckoutPage() {
     const validation = customerCheckoutSchema.safeParse({
       customerName: draft.customerName,
       customerPhone: draft.customerPhone,
+      whatsappOptIn: draft.whatsappOptIn,
       deliveryMode: draft.deliveryMode,
       address: addressObj,
       paymentMethod: draft.paymentMethod,
@@ -747,6 +750,7 @@ export function CheckoutPage() {
         idempotencyKey,
         customerName: draft.customerName,
         customerPhone: draft.customerPhone,
+        whatsappOptIn: draft.whatsappOptIn,
         deliveryMode: draft.deliveryMode,
         address: addressObj,
         paymentMethod: draft.paymentMethod,
@@ -1095,6 +1099,20 @@ export function CheckoutPage() {
                       placeholder="(00) 90000-0000"
                       hint="Usado apenas se a cozinha precisar confirmar algo."
                     />
+                    <label className="inline-flex items-start gap-2 text-xs text-[#78716C] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={draft.whatsappOptIn}
+                        onChange={(e) =>
+                          setDraft({ ...draft, whatsappOptIn: e.target.checked })
+                        }
+                        className="mt-0.5 rounded border-stone-300 text-[var(--color-primary,#F97316)] focus:ring-[var(--color-primary,#F97316)]"
+                      />
+                      <span>
+                        Quero receber atualizações do pedido no WhatsApp (confirmação, preparo
+                        e entrega).
+                      </span>
+                    </label>
                   </div>
                 </motion.div>
               )}

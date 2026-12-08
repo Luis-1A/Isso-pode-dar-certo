@@ -15,6 +15,7 @@ import { useAuth } from '../../app/providers/AuthProvider';
 import { useStore } from '../../app/providers/StoreProvider';
 import { useToast } from '../../app/providers/ToastProvider';
 import { ordersService } from '../../services/orders/ordersService';
+import { notifyOrderStatusChange } from '../../services/whatsapp/whatsappNotifyService';
 import {
   orderAlertService,
   type OrderAlertState,
@@ -419,6 +420,10 @@ export function AdminOrdersPage() {
       if (nextStatus === 'accepted' && printingEnabled && printConfig.autoPrintOnAccept) {
         void triggerPrint(order, printConfig.defaultTemplate, 'auto');
       }
+
+      // Notifica o cliente no WhatsApp (somente com opt-in e provedor configurado).
+      // Fire-and-forget: uma falha aqui não desfaz a atualização do pedido.
+      void notifyOrderStatusChange(order, nextStatus);
 
       setCancelReason('');
       setPendingIrreversible(null);

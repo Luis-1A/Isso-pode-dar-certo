@@ -122,6 +122,7 @@ function mapOrderDoc(id: string, data: Record<string, unknown>): Order {
     idempotencyKey: String(data.idempotencyKey ?? ''),
     customerName: String(data.customerName ?? ''),
     customerPhone: String(data.customerPhone ?? ''),
+    whatsappOptIn: data.whatsappOptIn === true,
     deliveryMode: (data.deliveryMode as DeliveryMode) ?? 'delivery',
     address: data.address as Address | undefined,
     paymentMethod: (data.paymentMethod as PaymentMethod) ?? 'pix',
@@ -180,6 +181,8 @@ export interface CreateOrderInput {
   idempotencyKey: string;
   customerName: string;
   customerPhone: string;
+  /** LGPD: o cliente autorizou receber atualizações do pedido no WhatsApp. */
+  whatsappOptIn?: boolean;
   deliveryMode: DeliveryMode;
   address?: Address;
   paymentMethod: PaymentMethod;
@@ -578,6 +581,7 @@ export const ordersService = {
       idempotencyKey: input.idempotencyKey,
       customerName: input.customerName.trim(),
       customerPhone: input.customerPhone.trim(),
+      whatsappOptIn: input.whatsappOptIn === true,
       deliveryMode: input.deliveryMode,
       paymentMethod: input.paymentMethod,
       paymentStatus: 'pending',

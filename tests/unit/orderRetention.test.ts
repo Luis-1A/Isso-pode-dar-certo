@@ -19,6 +19,7 @@ function makeOrder(overrides: Partial<Order> = {}): Order {
     idempotencyKey: 'idemp_1234567890',
     customerName: 'Cliente Teste',
     customerPhone: '00999999999',
+    whatsappOptIn: true,
     deliveryMode: 'delivery',
     paymentMethod: 'pix',
     items: [],

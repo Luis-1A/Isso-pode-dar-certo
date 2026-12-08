@@ -170,6 +170,7 @@ describe('Módulos Operacionais — PIZZA SUAS', () => {
       idempotencyKey: 'idem-9',
       customerName: 'Ana',
       customerPhone: '11999999999',
+      whatsappOptIn: true,
       deliveryMode: 'delivery',
       paymentMethod: 'pix',
       paymentStatus: 'pending',
@@ -355,6 +356,7 @@ describe('Módulos Operacionais — PIZZA SUAS', () => {
       idempotencyKey: 'idem-1',
       customerName: 'Carlos',
       customerPhone: '11988887777',
+      whatsappOptIn: true,
       deliveryMode: 'delivery',
       address: {
         id: 'a1',
@@ -411,6 +413,7 @@ describe('Módulos Operacionais — PIZZA SUAS', () => {
       idempotencyKey: 'idem-55',
       customerName: 'Marcos',
       customerPhone: '11977776666',
+      whatsappOptIn: false,
       deliveryMode: 'pickup',
       paymentMethod: 'pix',
       paymentStatus: 'pending',

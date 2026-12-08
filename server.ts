@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { computeAuthoritativeQuote, type QuoteInputPayload } from './src/services/checkout/quoteEngine';
 import validateSiteHandler from './api/site/validate';
 import assistantHandler from './api/assistant/chat';
+import whatsappNotifyHandler from './api/whatsapp/notify';
+import whatsappWebhookHandler from './api/whatsapp/webhook';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,6 +36,18 @@ async function createServer() {
 
   app.post('/api/assistant/chat', async (req, res) => {
     await assistantHandler(req, res);
+  });
+
+  app.post('/api/whatsapp/notify', async (req, res) => {
+    await whatsappNotifyHandler(req, res);
+  });
+
+  app.get('/api/whatsapp/webhook', async (req, res) => {
+    await whatsappWebhookHandler(req, res);
+  });
+
+  app.post('/api/whatsapp/webhook', async (req, res) => {
+    await whatsappWebhookHandler(req, res);
   });
 
   if (process.env.NODE_ENV !== 'production') {

@@ -29,6 +29,7 @@ export const businessConfig: StoreSettings = {
   tagline: 'Massa leve, molho vivo e personalidade de forno quente.',
   phone: '(00) 0000-0000 (Demo)',
   whatsapp: '(00) 90000-0000 (Demo)',
+  whatsappProvider: 'meta',
   address: 'Rua Modelo Demonstração, 100 — Centro (substituir no painel)',
   locationNote: 'Região central · entrega rápida e retirada no balcão',
   contactEmail: 'contato@pizzasuas.exemplo',
