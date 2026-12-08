@@ -5,10 +5,19 @@ service firebase.storage {
       allow read, write: if false;
     }
 
+    // A autorização vem sempre do documento admins/{uid} no Firestore
+    // (role owner + active). Nenhum e-mail é tratado de forma especial
+    // nas regras. O banco do projeto novo é o default.
+    function adminRecord() {
+      return firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data;
+    }
+
     function isVerifiedAdmin() {
       return request.auth != null &&
         request.auth.token.email_verified == true &&
-        request.auth.token.email == 'luisfernandosantossilva1940@gmail.com';
+        firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid)) &&
+        adminRecord().active == true &&
+        adminRecord().role == 'owner';
     }
 
     function isValidUploadFile(fileName) {
