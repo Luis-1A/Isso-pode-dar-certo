@@ -870,12 +870,10 @@ service cloud.firestore {
       allow list: if isActiveStaff() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(orderId) && isValidOrder(incoming()) &&
         (
-          (isVerifiedUser() && incoming().userId == request.auth.uid) ||
+          (isSignedIn() && incoming().userId == request.auth.uid) ||
           (!isSignedIn() && incoming().userId.matches('^guest_[a-zA-Z0-9_\\-]+$'))
         ) &&
         incoming().status == 'received' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
         existsAfter(/databases/$(database)/documents/orderTracking/$(incoming().trackingToken)) &&
         getAfter(/databases/$(database)/documents/orderTracking/$(incoming().trackingToken)).data.orderId == orderId;
       allow update: if isVerifiedUser() && isValidId(orderId) && isValidOrder(incoming()) &&
@@ -917,8 +915,6 @@ service cloud.firestore {
       allow create: if isValidId(trackingToken) && trackingToken.size() >= 12 &&
         isValidOrderTracking(incoming()) &&
         incoming().status == 'received' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
         existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
         getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.trackingToken == trackingToken &&
         (
